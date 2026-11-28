@@ -325,8 +325,8 @@ def output(job_name: str) -> Path:
         "--file-pattern",
         SMALL_FILES,
         "--page-size",
-        "1000",
-    ]  # 出力が多いときの問い合わせ回数を減らす
+        "200",
+    ]  # 1000 だと Kaggle が毎回 400 を返す。200 なら通る（CLI が自動でページを送る）
     for attempt in range(5):
         out = kaggle(*args, check=False)
         # 出力が多いと 429（制限）や 400 が一時的に返ることがあるので、待って再挑戦する
