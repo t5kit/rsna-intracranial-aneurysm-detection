@@ -31,6 +31,9 @@ INDEX_FIELDS = [
     "n_bad_files",
     "orig_h",
     "orig_w",
+    "npz_bytes",
+    "mean",
+    "frac_zero",
     "seconds",
     "error",
 ]
@@ -59,6 +62,12 @@ def preprocess_one(args: tuple[str, Path, Path, int, int]) -> dict:
         np.savez_compressed(tmp, vol=vol)
         tmp.replace(out_path)  # 途中で止まっても壊れた npz が残らないように
         row.update(status="ok", **{k: str(v) for k, v in info.items()})
+        # 中身の確認用の数字（画像そのものではなく、容量と明るさの要約だけ）
+        row.update(
+            npz_bytes=str(out_path.stat().st_size),
+            mean=f"{vol.mean():.2f}",
+            frac_zero=f"{(vol == 0).mean():.4f}",
+        )
     except Exception as e:  # 1シリーズの失敗で全体を止めない
         row.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
     row["seconds"] = f"{time.monotonic() - start:.2f}"
@@ -106,7 +115,12 @@ def run_preprocess(
                 n_err = _write_rows(writer, f, rows, len(tasks), start)
         else:
             n_err = _write_rows(writer, f, map(preprocess_one, tasks), len(tasks), start)
+    total = sum(p.stat().st_size for p in out_dir.glob("*.npz"))
+    n_npz = len(list(out_dir.glob("*.npz")))
     print(f"完了：失敗 {n_err} 件（詳細は {index_path}）")
+    print(
+        f"npz の合計: {n_npz} 件、{total / 1e9:.2f} GB（1件平均 {total / max(n_npz, 1) / 1e6:.2f} MB）"
+    )
     return n_err
 
 

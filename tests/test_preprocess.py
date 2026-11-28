@@ -44,6 +44,8 @@ def test_preprocess_writes_volumes_and_index(tmp_path, monkeypatch, labels):
     assert index.loc["1.2.3.broken", "status"] == "error"
     assert (index.drop("1.2.3.broken")["status"] == "ok").all()
     assert index.loc["1.2.3.1", "n_frames"] == 6
+    ok = index.drop("1.2.3.broken")
+    assert (ok["npz_bytes"] > 0).all() and ok["frac_zero"].between(0, 1).all()
 
     # 2回目は既存の npz を飛ばす。--strict なら失敗があると 1
     assert main(["preprocess", "--exp", str(exp), "--strict"]) == 1
