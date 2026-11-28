@@ -75,6 +75,14 @@ def test_normalize_uint8():
     assert normalize_uint8(np.ones((2, 2, 2))).max() == 0  # 一定値なら 0
 
 
+def test_normalize_uint8_mostly_background():
+    """画素の 99.5% 以上が背景でも、真っ黒にせず残りの構造を残す。"""
+    vol = np.zeros((10, 20, 20), dtype=np.float32)
+    vol[0, 0, :5] = [100, 200, 300, 400, 500]  # 0.125% だけ構造がある
+    out = normalize_uint8(vol)
+    assert out.max() == 255 and out[0, 0, 4] == 255 and out[0, 0, 0] > 0
+
+
 def test_load_volume_shape_and_order(tmp_path):
     write_series(tmp_path / "s", n=10, shape=(16, 20))
     vol, info = load_volume(tmp_path / "s", n_slices=4, image_size=32)

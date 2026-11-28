@@ -320,17 +320,27 @@ def wait(job_name: str, interval: int = 30) -> str:
 def output(job_name: str) -> Path:
     out_dir = JOBS_ROOT / job_name / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
-    kaggle(
-        "kernels",
-        "output",
-        f"{username()}/{slug(job_name)}",
-        "-p",
-        str(out_dir),
-        "-o",
-        "-q",
+    args = ["kernels", "output", f"{username()}/{slug(job_name)}", "-p", str(out_dir), "-o", "-q"]
+    args += [
         "--file-pattern",
         SMALL_FILES,
-    )
+        "--page-size",
+        "1000",
+    ]  # 出力が多いときの問い合わせ回数を減らす
+    for attempt in range(5):
+        out = kaggle(*args, check=False)
+        # 出力が多いと 429（制限）や 400 が一時的に返ることがあるので、待って再挑戦する
+        if not any(k in out for k in ("rate limited", "Client Error", "Server Error")):
+            break
+        wait_sec = 60 * (attempt + 1)
+        print(
+            f"  Kaggle のエラー（{out.splitlines()[-1][:80]}）。{wait_sec}秒待って再挑戦（{attempt + 1}/5）"
+        )
+        time.sleep(wait_sec)
+    else:
+        raise SystemExit(
+            "アクセス制限が続いたので中止しました。時間をおいて output を実行してください"
+        )
     files = sorted(p.relative_to(out_dir) for p in out_dir.rglob("*") if p.is_file())
     print(f"受け取ったファイル（{out_dir}）: {[str(f) for f in files]}")
     return out_dir

@@ -155,7 +155,9 @@ def resize_slices(slices: list[np.ndarray], size: int) -> np.ndarray:
 def normalize_uint8(vol: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.5) -> np.ndarray:
     """ボリューム全体のパーセンタイルで 0〜255 に正規化する（モダリティによらず同じ処理）。"""
     lo, hi = np.percentile(vol, [low_pct, high_pct])
-    if hi <= lo:
+    if hi <= lo:  # 画素の大半が同じ値（背景など）だと幅が 0 になるので、最小〜最大で正規化する
+        lo, hi = float(vol.min()), float(vol.max())
+    if hi <= lo:  # 本当に一定値
         return np.zeros(vol.shape, dtype=np.uint8)
     scaled = (np.clip(vol, lo, hi) - lo) / (hi - lo)
     return (scaled * 255).round().astype(np.uint8)
