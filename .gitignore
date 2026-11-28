@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# 環境・秘密情報（絶対にコミットしない）
+.env
+.env.*
+kaggle.json
+*.pem
+
+# データ（コンペのデータとその派生物は再配布不可）
+data/*
+!data/.gitkeep
+*.dcm
+*.nii
+*.nii.gz
+*.npy
+*.npz
+*.parquet
+*.zip
+
+# 実験の成果物（重み、OOF予測、可視化）
+outputs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# Kaggle に送るジョブの作業フォルダ（ユーザー名が入るため）
+kaggle_jobs/
+
+# OS / エディタ
+.DS_Store
+.idea/

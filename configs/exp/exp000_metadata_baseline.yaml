@@ -1,0 +1,11 @@
+# メタデータ（年齢・性別・モダリティ）だけのベースライン。
+# 画像を使わないのでスコアは低いが、読み込み → CV → 評価 → 記録 を端から端まで通すためのもの。
+experiment:
+  name: exp000_metadata_baseline
+  description: 年齢・性別・モダリティのみのロジスティック回帰
+
+model:
+  type: metadata_logreg
+  params:
+    max_iter: 1000
+    C: 1.0

@@ -1,0 +1,7 @@
+# Kaggle Notebook 用。
+# コンペのデータの場所は環境によって変わることがある（過去に /kaggle/input/<slug>/ と
+# /kaggle/input/competitions/<slug>/ の両方を確認）。見つからなければ自動で探す。
+paths:
+  data_root: /kaggle/input/competitions/rsna-intracranial-aneurysm-detection
+  processed_root: /kaggle/working/processed
+  output_root: /kaggle/working/outputs

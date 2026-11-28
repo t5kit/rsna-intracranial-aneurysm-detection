@@ -1,0 +1,38 @@
+# コンペ共通の設定（ラベル、評価指標、CV）。実験ごとに変えない。
+competition:
+  kaggle_slug: rsna-intracranial-aneurysm-detection
+  train_csv: train.csv
+  localizers_csv: train_localizers.csv
+  id_column: SeriesInstanceUID
+
+labels:
+  presence: Aneurysm Present
+  locations:
+    - Left Infraclinoid Internal Carotid Artery
+    - Right Infraclinoid Internal Carotid Artery
+    - Left Supraclinoid Internal Carotid Artery
+    - Right Supraclinoid Internal Carotid Artery
+    - Left Middle Cerebral Artery
+    - Right Middle Cerebral Artery
+    - Anterior Communicating Artery
+    - Left Anterior Cerebral Artery
+    - Right Anterior Cerebral Artery
+    - Left Posterior Communicating Artery
+    - Right Posterior Communicating Artery
+    - Basilar Tip
+    - Other Posterior Circulation
+
+metric:
+  name: weighted_multilabel_auc
+  presence_weight: 13
+  higher_is_better: true
+
+cv:
+  n_splits: 5
+  seed: 42
+  stratify_on: Aneurysm Present
+  # 分割の単位。DICOMタグを調べた結果、PatientID と StudyInstanceUID は
+  # 全シリーズで別々の値（匿名化でシリーズごとに振り直し）だったため、シリーズ単位にする。
+  # 詳細は experiments/strategy.md の「決定事項」を参照。
+  group_column: SeriesInstanceUID
+  folds_file: folds.csv   # paths.processed_root の下に作る。一度作ったら作り直さない

@@ -1,0 +1,5 @@
+# 手元のPC用。相対パスはリポジトリ直下（コマンドを実行する場所）からの位置。
+paths:
+  data_root: data/raw            # train.csv、series/ などコンペのデータ
+  processed_root: data/processed # folds.csv、前処理済みデータ
+  output_root: outputs           # 実験ごとの成果物（OOF予測、重み）

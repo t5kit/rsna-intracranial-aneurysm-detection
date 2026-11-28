@@ -1,0 +1,54 @@
+"""CVで学習・評価し、OOF予測を保存して結果を記録する。"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pandas as pd
+
+from rsna_aneurysm.config import Config
+from rsna_aneurysm.dataio.tables import load_train_with_folds
+from rsna_aneurysm.evaluation import per_label_auc, score
+from rsna_aneurysm.models import build_model
+from rsna_aneurysm.tracking import log_result
+
+
+def run_cv(cfg: Config, *, log: bool = True) -> dict[str, Any]:
+    start = time.monotonic()
+    labels = cfg.all_labels
+    df = load_train_with_folds(cfg)
+    oof = pd.DataFrame(0.0, index=df.index, columns=labels)
+
+    fold_scores: list[float] = []
+    for fold in sorted(df["fold"].unique()):
+        tr, va = df["fold"] != fold, df["fold"] == fold
+        model = build_model(cfg["model"]).fit(df[tr], labels)
+        oof.loc[va, labels] = model.predict(df[va])[labels].to_numpy()
+        fold_scores.append(score(df.loc[va, labels], oof.loc[va, labels], cfg))
+        print(f"fold {fold}: {fold_scores[-1]:.5f}")
+
+    cv = score(df[labels], oof, cfg)
+    aucs = per_label_auc(df[labels], oof, labels)
+    print(f"CV: {cv:.5f}")
+
+    out_dir = cfg.output_root / cfg.experiment_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    oof.insert(0, cfg.id_column, df[cfg.id_column].to_numpy())
+    oof.to_csv(out_dir / "oof.csv", index=False)
+
+    result = {
+        "experiment": cfg.experiment_name,
+        "cv_score": cv,
+        "fold_scores": [float(s) for s in fold_scores],
+        "label_aucs": aucs,
+        "runtime_sec": time.monotonic() - start,
+    }
+    (out_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=2))
+    if log:
+        log_result(
+            **result,
+            config={k: cfg.raw.get(k) for k in ("experiment", "model")},
+        )
+    return result

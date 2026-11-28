@@ -1,0 +1,168 @@
+"""コマンドライン：rsna-aneurysm <command>
+
+  rsna-aneurysm download [--all]          コンペのデータを取得（既定はCSVのみ）
+  rsna-aneurysm split                     CVの分割（folds.csv）を作って固定する（初回のみ）
+  rsna-aneurysm train --exp <yaml>        CVで学習・評価し、結果を記録する
+  rsna-aneurysm predict                   推論（未実装）
+  rsna-aneurysm tags --series-root <dir>  DICOMタグ（IDのみ）をCSVに書き出す（Kaggle上で実行）
+  rsna-aneurysm results                   記録済みの実験を一覧表示する
+
+共通オプション: --paths configs/paths/kaggle.yaml（既定は local.yaml）
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+from rsna_aneurysm.config import load_config
+
+
+def cmd_download(args: argparse.Namespace) -> int:
+    import importlib.util
+
+    if importlib.util.find_spec("kaggle") is None:
+        print("kaggle パッケージが必要です: `uv sync`（開発環境）または `pip install kaggle six`")
+        return 1
+    cfg = load_config(paths=args.paths)
+    slug = cfg["competition"]["kaggle_slug"]
+    out = cfg.data_root
+    out.mkdir(parents=True, exist_ok=True)
+    base = [sys.executable, "-m", "kaggle", "competitions", "download", "-c", slug, "-p", str(out)]
+    if args.all:
+        print(f"全データをダウンロードします（非常に大きいので注意）: {out}")
+        cmds = [base]
+    else:
+        files = [cfg["competition"]["train_csv"], cfg["competition"]["localizers_csv"]]
+        cmds = [[*base, "-f", f] for f in files]
+    for cmd in cmds:
+        if subprocess.run(cmd, check=False).returncode != 0:
+            print(
+                "ダウンロードに失敗しました。コンペへの参加・ルールへの同意と ~/.kaggle/kaggle.json を確認してください"
+            )
+            return 1
+    for z in out.glob("*.zip"):
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(out)
+        print(f"展開しました: {z.name}（zipは残しています）")
+    return 0
+
+
+def cmd_split(args: argparse.Namespace) -> int:
+    from rsna_aneurysm.dataio.tables import load_train
+    from rsna_aneurysm.evaluation import check_no_group_leak, make_folds
+
+    cfg = load_config(paths=args.paths)
+    if cfg.folds_csv.exists() and not args.force:
+        print(f"既に存在します（固定済み）: {cfg.folds_csv}")
+        return 0
+    df = load_train(cfg)
+    cv = cfg["cv"]
+    folds = make_folds(
+        df,
+        id_column=cfg.id_column,
+        group_column=cv["group_column"],
+        stratify_on=cv["stratify_on"],
+        n_splits=cv["n_splits"],
+        seed=cv["seed"],
+    )
+    check_no_group_leak(df, folds, id_column=cfg.id_column, group_column=cv["group_column"])
+    cfg.folds_csv.parent.mkdir(parents=True, exist_ok=True)
+    folds.to_csv(cfg.folds_csv, index=False)
+    print(f"作成しました: {cfg.folds_csv}")
+    summary = folds.merge(df[[cfg.id_column, cv["stratify_on"]]], on=cfg.id_column)
+    print(summary.groupby("fold")[cv["stratify_on"]].agg(["count", "mean"]).to_string())
+    return 0
+
+
+def cmd_train(args: argparse.Namespace) -> int:
+    from rsna_aneurysm.train import run_cv
+
+    cfg = load_config(args.exp, paths=args.paths)
+    run_cv(cfg, log=not args.no_log)
+    return 0
+
+
+def cmd_predict(args: argparse.Namespace) -> int:
+    print("推論は未実装です（src/rsna_aneurysm/predict.py の TODO を参照）")
+    return 1
+
+
+def cmd_tags(args: argparse.Namespace) -> int:
+    from rsna_aneurysm.dataio.dicom_tags import extract
+
+    if not args.series_root.is_dir():
+        print(f"フォルダがありません: {args.series_root}")
+        return 1
+    extract(args.series_root, args.out)
+    return 0
+
+
+def cmd_results(args: argparse.Namespace) -> int:
+    from rsna_aneurysm.tracking import load_results
+
+    rows = load_results()
+    if not rows:
+        print("まだ記録がありません")
+        return 0
+    for r in rows:
+        cv = "-" if r.get("cv_score") is None else f"{r['cv_score']:.5f}"
+        print(
+            f"{r['timestamp']}  {r['status']:<10} {cv:>8}  {r['experiment']}  ({r.get('git_commit')})"
+        )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="rsna-aneurysm", description="RSNA Intracranial Aneurysm Detection"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_paths(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--paths", type=Path, default=None, help="configs/paths/*.yaml（既定: local.yaml）"
+        )
+
+    p = sub.add_parser("download", help="コンペのデータを取得")
+    add_paths(p)
+    p.add_argument("--all", action="store_true", help="画像を含む全データ（非常に大きい）")
+    p.set_defaults(func=cmd_download)
+
+    p = sub.add_parser("split", help="folds.csv を作って固定する")
+    add_paths(p)
+    p.add_argument(
+        "--force", action="store_true", help="既存の folds.csv を上書き（通常は使わない）"
+    )
+    p.set_defaults(func=cmd_split)
+
+    p = sub.add_parser("train", help="CVで学習・評価する")
+    add_paths(p)
+    p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml")
+    p.add_argument("--no-log", action="store_true", help="results.jsonl に記録しない")
+    p.set_defaults(func=cmd_train)
+
+    p = sub.add_parser("predict", help="推論（未実装）")
+    add_paths(p)
+    p.set_defaults(func=cmd_predict)
+
+    p = sub.add_parser("tags", help="DICOMタグ（IDのみ）をCSVに書き出す")
+    p.add_argument("--series-root", type=Path, required=True)
+    p.add_argument("--out", type=Path, default=Path("series_tags.csv"))
+    p.set_defaults(func=cmd_tags)
+
+    p = sub.add_parser("results", help="記録済みの実験を一覧表示")
+    p.set_defaults(func=cmd_results)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
