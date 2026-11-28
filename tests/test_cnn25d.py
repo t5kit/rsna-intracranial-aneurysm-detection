@@ -98,3 +98,104 @@ def test_missing_volumes_raise_clear_error(synthetic_data):
     assert main(["split"]) == 0
     with pytest.raises(FileNotFoundError, match="preprocess"):
         main(["train", "--exp", str(exp), "--no-log"])
+
+
+def test_slice_target_maps_original_index_to_selected_slices():
+    from rsna_aneurysm.models.cnn25d import slice_target
+
+    # 元 9 枚 → 5 枚選ぶ（0,2,4,6,8）。元の 4 番目は選んだ後の 2 番目。前後 1 枚まで陽性
+    t = slice_target([(4, 1)], n_frames=9, n_slices=5, n_labels=3, radius=1)
+    assert t[:, 1].tolist() == [0, 1, 1, 1, 0] and t[:, [0, 2]].sum() == 0
+    # 元が 2 枚しかない（重複して 4 枚に埋める）：元の 1 番目は後半 2 枚
+    t = slice_target([(1, 0)], n_frames=2, n_slices=4, n_labels=1, radius=0)
+    assert t[:, 0].tolist() == [0, 0, 1, 1]
+
+
+def test_aux_slice_loss_and_valid_history(synthetic_data, labels):
+    """localizer の対応表を使う補助の損失と、エポックごとの検証の記録。"""
+    df = pd.read_csv(synthetic_data / "raw" / "train.csv")
+    vol_dir = synthetic_data / "processed" / "volumes_z4_s32"
+    vol_dir.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for uid in df["SeriesInstanceUID"]:
+        np.savez_compressed(vol_dir / f"{uid}.npz", vol=rng.integers(0, 256, (4, 32, 32), np.uint8))
+    rows = [
+        (uid, "x", label, 3, 10, "ok")
+        for uid, flags in zip(df["SeriesInstanceUID"], df[labels[1:]].to_numpy(), strict=True)
+        for label, flag in zip(labels[1:], flags, strict=True)
+        if flag
+    ]
+    # 陽性の1件だけ対応が取れなかった想定にする
+    rows[0] = (*rows[0][:5], "error")
+    pd.DataFrame(
+        rows,
+        columns=[
+            "SeriesInstanceUID",
+            "SOPInstanceUID",
+            "location",
+            "slice_index",
+            "n_frames",
+            "status",
+        ],
+    ).to_csv(synthetic_data / "processed" / "localizer_slices.csv", index=False)
+
+    exp = synthetic_data / "exp.yaml"
+    params = {
+        "backbone": "resnet18",
+        "pretrained": False,
+        "epochs": 2,
+        "batch_size": 16,
+        "num_workers": 0,
+        "device": "cpu",
+        "aux_slice_weight": 1.0,
+    }
+    exp.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "t_aux"},
+                "volume": {"n_slices": 4, "image_size": 32},
+                "train": {"folds": [0]},
+                "model": {"type": "cnn25d", "params": params},
+            }
+        )
+    )
+    assert main(["split"]) == 0
+    assert main(["train", "--exp", str(exp), "--no-log"]) == 0
+    out_dir = synthetic_data / "outputs" / "t_aux"
+    metrics = json.loads((out_dir / "metrics.json").read_text())
+    hist = metrics["history"]["0"]
+    assert [h["epoch"] for h in hist] == [1, 2]
+    assert all(
+        {"train_loss", "train_aux_loss", "valid_loss", "valid_score"} <= set(h) for h in hist
+    )
+    ckpt = torch.load(out_dir / "fold0.pt", weights_only=False)
+    assert ckpt["aux"] is True and "slice_head.weight" in ckpt["state_dict"]
+
+
+def test_aux_requires_localizer_table(synthetic_data):
+    df = pd.read_csv(synthetic_data / "raw" / "train.csv")
+    vol_dir = synthetic_data / "processed" / "volumes_z4_s32"
+    vol_dir.mkdir(parents=True)
+    for uid in df["SeriesInstanceUID"]:
+        np.savez_compressed(vol_dir / f"{uid}.npz", vol=np.zeros((4, 32, 32), np.uint8))
+    exp = synthetic_data / "exp.yaml"
+    exp.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "t_aux_none"},
+                "volume": {"n_slices": 4, "image_size": 32},
+                "train": {"folds": [0]},
+                "model": {
+                    "type": "cnn25d",
+                    "params": {
+                        "backbone": "resnet18",
+                        "pretrained": False,
+                        "aux_slice_weight": 1.0,
+                    },
+                },
+            }
+        )
+    )
+    assert main(["split"]) == 0
+    with pytest.raises(FileNotFoundError, match="localize-slices"):
+        main(["train", "--exp", str(exp), "--no-log"])

@@ -1,0 +1,29 @@
+# exp001 からの変更は1つ：エポック数 10 → 5（exp001 は後半で学習 loss が急に下がり、過学習が疑われた）。
+# あわせて、エポックごとに検証の loss とスコアを記録する（モデルは最後のエポックのものを使う）。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp002_cnn25d_5ep.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp002_cnn25d_5ep
+  description: exp001 のエポック数を 5 に減らす（エポックごとの検証を記録）
+
+volume:
+  n_slices: 64
+  image_size: 256
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b0
+    pretrained: true
+    pooling: max
+    epochs: 5
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42

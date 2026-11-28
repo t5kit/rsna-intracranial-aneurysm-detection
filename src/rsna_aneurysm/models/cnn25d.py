@@ -3,7 +3,10 @@
 - 入力：前処理済みの (Z, S, S) uint8 ボリューム（rsna_aneurysm.preprocess で作る）
 - 隣り合う3スライス（z-1, z, z+1）を3チャネルにして、timm の 2D-CNN でスライスごとの特徴を出す
 - スライス方向に max / mean / attention で集約し、14ラベルのロジットを出す
-- シリーズ単位のラベルだけで学習する（スライス単位の位置情報はまだ使わない）
+- 既定ではシリーズ単位のラベルだけで学習する
+- aux_slice_weight > 0 なら、localizer（動脈瘤のあるスライス）でスライスごとの補助の損失も足す
+  （スライスの対応表は rsna_aneurysm.localizer で作る。推論はシリーズのヘッドだけを使う）
+- fit に valid を渡すと、エポックごとに検証の loss とスコアを表示して history に残す
 
 学習・推論は他のモデルと同じく fit(df, labels) / predict(df) の形で、train.run_cv から呼ばれる。
 torch / timm が必要：`uv sync --extra train`
@@ -13,6 +16,7 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -24,12 +28,21 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 from rsna_aneurysm.config import Config
+from rsna_aneurysm.dataio.volume import select_indices
 
 
 class VolumeDataset(Dataset):
-    def __init__(self, paths: list[Path], targets: np.ndarray | None):
+    """slice_targets を渡すと (vol, y, スライスの正解 (Z, L), マスク) を返す。"""
+
+    def __init__(
+        self,
+        paths: list[Path],
+        targets: np.ndarray | None,
+        slice_targets: list[np.ndarray | None] | None = None,
+    ):
         self.paths = paths
         self.targets = targets
+        self.slice_targets = slice_targets
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -39,11 +52,38 @@ class VolumeDataset(Dataset):
             vol = torch.from_numpy(z["vol"].astype(np.float32) / 255.0)
         if self.targets is None:
             return vol
-        return vol, torch.from_numpy(self.targets[i].astype(np.float32))
+        y = torch.from_numpy(self.targets[i].astype(np.float32))
+        if self.slice_targets is None:
+            return vol, y
+        st = self.slice_targets[i]
+        if st is None:  # スライスの正解が分からない（陽性なのに対応が取れなかった）
+            st, mask = np.zeros((vol.shape[0], len(y)), np.float32), 0.0
+        else:
+            mask = 1.0
+        return vol, y, torch.from_numpy(st), torch.tensor(mask)
+
+
+def slice_target(
+    hits: list[tuple[int, int]], n_frames: int, n_slices: int, n_labels: int, radius: float
+) -> np.ndarray:
+    """localizer の（元のスライス番号, ラベル列）から、選んだ n_slices 枚ごとの正解 (Z, L) を作る。
+
+    前処理と同じ select_indices で「選んだ各スライスが元の何番目か」を出し、
+    元の番号の差が (radius + 0.5) × 選ぶ間隔 以内（最低でも 0.5、つまり同じスライス）を陽性にする。
+    """
+    sel = select_indices(n_frames, n_slices)
+    step = (n_frames - 1) / (n_slices - 1) if n_slices > 1 else 1.0
+    tol = max((radius + 0.5) * step, 0.5)
+    out = np.zeros((n_slices, n_labels), np.float32)
+    for orig_idx, col in hits:
+        out[np.abs(sel - orig_idx) <= tol, col] = 1.0
+    return out
 
 
 class Net25D(nn.Module):
-    def __init__(self, backbone: str, n_labels: int, *, pretrained: bool, pooling: str):
+    def __init__(
+        self, backbone: str, n_labels: int, *, pretrained: bool, pooling: str, aux: bool = False
+    ):
         super().__init__()
         self.encoder = timm.create_model(backbone, pretrained=pretrained, num_classes=0, in_chans=3)
         cfg = self.encoder.pretrained_cfg or {}
@@ -58,6 +98,8 @@ class Net25D(nn.Module):
         if pooling == "attention":
             self.attn = nn.Sequential(nn.Linear(n_feat, 128), nn.Tanh(), nn.Linear(128, 1))
         self.head = nn.Linear(n_feat, n_labels)
+        # スライスごとの補助ヘッド（aux のときだけ作る。無いときの重みの形は exp001 と同じ）
+        self.slice_head = nn.Linear(n_feat, n_labels) if aux else None
 
     @staticmethod
     def to_25d(x: torch.Tensor) -> torch.Tensor:
@@ -65,7 +107,8 @@ class Net25D(nn.Module):
         padded = torch.cat([x[:, :1], x, x[:, -1:]], dim=1)
         return torch.stack([padded[:, :-2], padded[:, 1:-1], padded[:, 2:]], dim=2)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, with_slices: bool = False):
+        """シリーズのロジット (B, L)。with_slices なら (シリーズ, スライスごと (B, Z, L)) を返す。"""
         b, z = x.shape[:2]
         stack = self.to_25d(x).flatten(0, 1)  # (B*Z, 3, H, W)
         feats = self.encoder((stack - self.mean) / self.std).view(b, z, -1)
@@ -76,7 +119,12 @@ class Net25D(nn.Module):
         else:
             w = torch.softmax(self.attn(feats), dim=1)  # (B, Z, 1)
             pooled = (w * feats).sum(dim=1)
-        return self.head(pooled)
+        logits = self.head(pooled)
+        if with_slices:
+            if self.slice_head is None:
+                raise RuntimeError("aux=True で作ったモデルだけがスライスごとのロジットを出せます")
+            return logits, self.slice_head(feats)
+        return logits
 
 
 def seed_everything(seed: int) -> None:
@@ -103,6 +151,10 @@ class CNN25D:
         device: str = "auto",
         amp: bool = True,
         seed: int = 42,
+        aux_slice_weight: float = 0.0,
+        aux_radius: float = 1.0,
+        localizer_slices: str | Path | None = None,
+        presence_label: str | None = None,
     ):
         self.volume_dir = Path(volume_dir)
         self.id_column = id_column
@@ -116,6 +168,11 @@ class CNN25D:
         self.num_workers = num_workers
         self.amp = amp
         self.seed = seed
+        self.aux_slice_weight = float(aux_slice_weight)
+        self.aux_radius = float(aux_radius)
+        self.localizer_slices = Path(localizer_slices) if localizer_slices else None
+        self.presence_label = presence_label  # 補助の正解で、部位と同じスライスを陽性にする列
+        self.history: list[dict] = []  # エポックごとの学習・検証の記録
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = torch.device(device)
@@ -127,9 +184,13 @@ class CNN25D:
 
     @classmethod
     def from_config(cls, cfg: Config) -> CNN25D:
+        from rsna_aneurysm.localizer import localizer_slices_path
         from rsna_aneurysm.preprocess import volume_dir
 
         params = dict(cfg["model"].get("params", {}) or {})
+        if params.get("aux_slice_weight", 0) > 0:
+            params.setdefault("localizer_slices", localizer_slices_path(cfg))
+            params.setdefault("presence_label", cfg.presence_label)
         return cls(volume_dir=volume_dir(cfg), id_column=cfg.id_column, **params)
 
     # --- 内部 ---
@@ -138,11 +199,56 @@ class CNN25D:
         exists = np.array([p.exists() for p in paths])
         return paths, exists
 
-    def _loader(self, paths, targets, *, shuffle: bool) -> DataLoader:
+    def _slice_targets(self, df: pd.DataFrame, labels: list[str]) -> list[np.ndarray | None]:
+        """シリーズごとのスライスの正解。陰性はすべて 0、陽性で対応が取れなければ None。"""
+        if self.localizer_slices is None or not self.localizer_slices.exists():
+            raise FileNotFoundError(
+                f"localizer のスライス対応表がありません: {self.localizer_slices}\n"
+                "先に `rsna-aneurysm localize-slices --exp ...` を実行してください"
+            )
+        table = pd.read_csv(self.localizer_slices)
+        table = table[table["status"] == "ok"]
+        col = {label: i for i, label in enumerate(labels)}
+        presence = self.presence_label if self.presence_label in col else None
+        hits: dict[str, list[tuple[int, int]]] = {}
+        n_frames: dict[str, int] = {}
+        for row in table.itertuples(index=False):
+            if row.location not in col:
+                continue
+            idx = int(row.slice_index)
+            hits.setdefault(row.SeriesInstanceUID, []).append((idx, col[row.location]))
+            if presence is not None:
+                hits[row.SeriesInstanceUID].append((idx, col[presence]))
+            n_frames[row.SeriesInstanceUID] = int(row.n_frames)
+        n_slices = self._n_slices()
+        out: list[np.ndarray | None] = []
+        positive = df[labels].to_numpy().max(axis=1) > 0
+        for uid, pos in zip(df[self.id_column], positive, strict=True):
+            if uid in hits:
+                out.append(
+                    slice_target(hits[uid], n_frames[uid], n_slices, len(labels), self.aux_radius)
+                )
+            elif pos:
+                out.append(None)
+            else:
+                out.append(np.zeros((n_slices, len(labels)), np.float32))
+        n_missing = sum(t is None for t in out)
+        print(
+            f"  スライスの正解：陽性 {int(positive.sum())} 件のうち対応あり"
+            f" {int(positive.sum()) - n_missing} 件（無いものは補助の損失から外す）"
+        )
+        return out
+
+    def _n_slices(self) -> int:
+        first = next(self.volume_dir.glob("*.npz"))
+        with np.load(first) as z:
+            return int(z["vol"].shape[0])
+
+    def _loader(self, paths, targets, *, shuffle: bool, slice_targets=None) -> DataLoader:
         g = torch.Generator()
         g.manual_seed(self.seed)
         return DataLoader(
-            VolumeDataset(paths, targets),
+            VolumeDataset(paths, targets, slice_targets),
             batch_size=self.batch_size,
             shuffle=shuffle,
             num_workers=self.num_workers,
@@ -158,7 +264,15 @@ class CNN25D:
         return self.net.module if isinstance(self.net, nn.DataParallel) else self.net
 
     # --- 学習・推論 ---
-    def fit(self, df: pd.DataFrame, labels: list[str]) -> CNN25D:
+    def fit(
+        self,
+        df: pd.DataFrame,
+        labels: list[str],
+        valid: pd.DataFrame | None = None,
+        score_fn: Callable[[pd.DataFrame, pd.DataFrame], float] | None = None,
+    ) -> CNN25D:
+        """valid を渡すと、エポックごとに検証の loss（と score_fn があればスコア）を出す。
+        最後のエポックのモデルを使う（検証で選ぶと楽観的になるため）。"""
         seed_everything(self.seed)
         self.labels = list(labels)
         self.prior = df[labels].mean().to_numpy(dtype=np.float32)
@@ -172,14 +286,21 @@ class CNN25D:
             print(f"  前処理済みのボリュームが無いシリーズを除外: {(~exists).sum()} 件")
         paths = [p for p, e in zip(paths, exists, strict=True) if e]
         targets = df.loc[exists, labels].to_numpy(dtype=np.float32)
+        aux = self.aux_slice_weight > 0
+        slice_targets = None
+        if aux:
+            all_st = self._slice_targets(df, labels)
+            slice_targets = [t for t, e in zip(all_st, exists, strict=True) if e]
 
-        net = Net25D(self.backbone, len(labels), pretrained=self.pretrained, pooling=self.pooling)
+        net = Net25D(
+            self.backbone, len(labels), pretrained=self.pretrained, pooling=self.pooling, aux=aux
+        )
         net = net.to(self.device)
         if self.device.type == "cuda" and torch.cuda.device_count() > 1:
             net = nn.DataParallel(net)
         self.net = net
 
-        loader = self._loader(paths, targets, shuffle=True)
+        loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets)
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         sched = torch.optim.lr_scheduler.OneCycleLR(
             opt, max_lr=self.lr, total_steps=max(1, self.epochs * len(loader)), pct_start=0.1
@@ -187,31 +308,57 @@ class CNN25D:
         scaler = torch.amp.GradScaler(enabled=self.amp and self.device.type == "cuda")
         for epoch in range(self.epochs):
             net.train()
-            start, total, n = time.monotonic(), 0.0, 0
-            for x, y in loader:
-                x, y = x.to(self.device, non_blocking=True), y.to(self.device, non_blocking=True)
+            start, total, total_aux, n = time.monotonic(), 0.0, 0.0, 0
+            for batch in loader:
+                x, y = (t.to(self.device, non_blocking=True) for t in batch[:2])
                 opt.zero_grad(set_to_none=True)
                 with self._amp():
-                    loss = F.binary_cross_entropy_with_logits(net(x).float(), y)
+                    if aux:
+                        st, mask = (t.to(self.device, non_blocking=True) for t in batch[2:])
+                        logits, slice_logits = net(x, with_slices=True)
+                        loss = F.binary_cross_entropy_with_logits(logits.float(), y)
+                        per = F.binary_cross_entropy_with_logits(
+                            slice_logits.float(), st, reduction="none"
+                        ).mean(dim=(1, 2))
+                        aux_loss = (per * mask).sum() / mask.sum().clamp(min=1.0)
+                        total_aux += aux_loss.item() * len(x)
+                        loss = loss + self.aux_slice_weight * aux_loss
+                    else:
+                        loss = F.binary_cross_entropy_with_logits(net(x).float(), y)
                 scaler.scale(loss).backward()
                 scaler.step(opt)
                 scaler.update()
                 sched.step()
                 total += loss.item() * len(x)
                 n += len(x)
-            print(
-                f"  epoch {epoch + 1}/{self.epochs}: loss {total / max(n, 1):.4f}"
-                f"（{time.monotonic() - start:.0f}秒）"
-            )
+            rec = {"epoch": epoch + 1, "train_loss": total / max(n, 1)}
+            if aux:
+                rec["train_aux_loss"] = total_aux / max(n, 1)
+            msg = f"  epoch {epoch + 1}/{self.epochs}: loss {rec['train_loss']:.4f}"
+            if aux:
+                msg += f"（補助 {rec['train_aux_loss']:.4f}）"
+            if valid is not None:
+                pred = self.predict(valid, quiet=True)
+                y_va = valid[labels].astype(np.float32)
+                p = pred.to_numpy().clip(1e-6, 1 - 1e-6)
+                bce = -(y_va.to_numpy() * np.log(p) + (1 - y_va.to_numpy()) * np.log(1 - p))
+                rec["valid_loss"] = float(bce.mean())
+                msg += f" | 検証 loss {rec['valid_loss']:.4f}"
+                if score_fn is not None:
+                    rec["valid_score"] = float(score_fn(valid[labels], pred))
+                    msg += f" スコア {rec['valid_score']:.4f}"
+            rec["seconds"] = time.monotonic() - start
+            self.history.append(rec)
+            print(msg + f"（{rec['seconds']:.0f}秒）", flush=True)
         return self
 
     @torch.no_grad()
-    def predict(self, df: pd.DataFrame) -> pd.DataFrame:
+    def predict(self, df: pd.DataFrame, quiet: bool = False) -> pd.DataFrame:
         if self.net is None:
             raise RuntimeError("先に fit してください")
         paths, exists = self._paths(df)
         preds = np.tile(self.prior, (len(df), 1))
-        if not exists.all():
+        if not exists.all() and not quiet:
             print(f"  前処理済みのボリュームが無いシリーズは陽性率で埋める: {(~exists).sum()} 件")
         if exists.any():
             self.net.eval()
@@ -235,6 +382,8 @@ class CNN25D:
                 "prior": self.prior,
                 "backbone": self.backbone,
                 "pooling": self.pooling,
+                "aux": self.aux_slice_weight > 0,
+                "history": self.history,
             },
             path,
         )

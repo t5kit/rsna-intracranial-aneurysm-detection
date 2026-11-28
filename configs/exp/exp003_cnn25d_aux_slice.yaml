@@ -1,0 +1,34 @@
+# exp002 からの変更は1つ：localizer（動脈瘤のあるスライス）を使った、スライスごとの補助の損失を足す。
+# 選んだ 64 枚のうち、動脈瘤のあるスライスの前後 1 枚までを、その部位と Present の陽性にする。
+# 陰性のシリーズは全スライス 0。推論はこれまでと同じシリーズのヘッドだけを使う。
+#
+# 1. スライスの対応表（Kaggle の CPU Notebook、ヘッダーのみ読む）:
+#    rsna-aneurysm localize-slices --exp configs/exp/exp003_cnn25d_aux_slice.yaml --paths configs/paths/kaggle.yaml --n-jobs 4
+# 2. 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#    rsna-aneurysm train --exp configs/exp/exp003_cnn25d_aux_slice.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp003_cnn25d_aux_slice
+  description: exp002 ＋ localizer によるスライスごとの補助の損失（重み 1.0、前後 1 枚）
+
+volume:
+  n_slices: 64
+  image_size: 256
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b0
+    pretrained: true
+    pooling: max
+    epochs: 5
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1

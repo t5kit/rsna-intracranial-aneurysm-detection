@@ -51,6 +51,13 @@ class Job:
 
 KAGGLE_PATHS = ["--paths", "configs/paths/kaggle.yaml"]
 EXP001 = "configs/exp/exp001_cnn25d_baseline.yaml"
+EXP002 = "configs/exp/exp002_cnn25d_5ep.yaml"
+EXP003 = "configs/exp/exp003_cnn25d_aux_slice.yaml"
+
+
+def _train(exp: str) -> list[list[str]]:
+    return [["python", "-m", "rsna_aneurysm.cli", "train", "--exp", exp, *KAGGLE_PATHS]]
+
 
 JOBS: dict[str, Job] = {
     "test": Job(
@@ -100,6 +107,39 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=3 * 3600,  # GPU の時間を使いすぎないための上限
         input_jobs=["preprocess"],
+        with_folds=True,
+    ),
+    "localize-slices": Job(
+        commands=[
+            [
+                "python",
+                "-m",
+                "rsna_aneurysm.cli",
+                "localize-slices",
+                "--exp",
+                EXP003,
+                *KAGGLE_PATHS,
+                "--n-jobs",
+                "4",
+            ]
+        ],
+        description="localizer を前処理と同じ並びのスライス番号に直す（ヘッダーのみ、CPU）",
+        timeout_sec=3 * 3600,
+    ),
+    "train-exp002": Job(
+        commands=_train(EXP002),
+        description="exp002 の学習（fold 0、5エポック、GPU T4×2）",
+        gpu=True,
+        timeout_sec=2 * 3600,
+        input_jobs=["preprocess"],
+        with_folds=True,
+    ),
+    "train-exp003": Job(
+        commands=_train(EXP003),
+        description="exp003 の学習（fold 0、5エポック＋スライスの補助の損失、GPU T4×2）",
+        gpu=True,
+        timeout_sec=2 * 3600,
+        input_jobs=["preprocess", "localize-slices"],
         with_folds=True,
     ),
 }
@@ -162,6 +202,12 @@ if FOLDS_CSV or VOLUME_INPUT:
             log(f"入力のボリューム: {{h}}（{{len(glob.glob(os.path.join(h, '*.npz')))}} 件）")
         if not hits:
             log("警告: 入力に前処理済みボリュームが見つかりません")
+        loc_hits = sorted(
+            h for d in range(1, 5) for h in glob.glob("/kaggle/input/" + "*/" * d + "localizer_slices.csv")
+        )
+        for h in loc_hits[:1]:
+            os.symlink(h, os.path.join(proc_root, "localizer_slices.csv"))
+            log(f"入力の localizer 対応表: {{h}}")
 versions = subprocess.run(
     [sys.executable, "-c",
      "import sys, torch, timm, pydicom, numpy, sklearn; "

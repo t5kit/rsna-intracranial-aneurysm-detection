@@ -2,10 +2,12 @@
 
 設定の train.folds で回す fold を選べる（例: [0]）。省略すると全 fold。
 一部の fold だけのときは、CV スコアもその fold の行だけで計算する。
+モデルの fit が valid を受け取れるなら、その fold の検証データを渡す（エポックごとの記録用）。
 """
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 from typing import Any
@@ -39,9 +41,21 @@ def run_cv(cfg: Config, *, log: bool = True) -> dict[str, Any]:
 
     oof = pd.DataFrame(0.0, index=df.index, columns=labels)
     fold_scores: list[float] = []
+    history: dict[str, list] = {}
     for fold in folds:
         tr, va = df["fold"] != fold, df["fold"] == fold
-        model = build_model(cfg["model"], cfg).fit(df[tr], labels)
+        model = build_model(cfg["model"], cfg)
+        if "valid" in inspect.signature(model.fit).parameters:
+            model.fit(
+                df[tr],
+                labels,
+                valid=df[va],
+                score_fn=lambda yt, yp: score(yt, yp, cfg),
+            )
+        else:
+            model.fit(df[tr], labels)
+        if getattr(model, "history", None):
+            history[str(fold)] = model.history
         if hasattr(model, "save"):
             model.save(out_dir / f"fold{fold}.pt")
         oof.loc[va, labels] = model.predict(df[va])[labels].to_numpy()
@@ -68,7 +82,7 @@ def run_cv(cfg: Config, *, log: bool = True) -> dict[str, Any]:
         "runtime_sec": time.monotonic() - start,
     }
     (out_dir / "metrics.json").write_text(
-        json.dumps({**result, "folds": folds}, ensure_ascii=False, indent=2)
+        json.dumps({**result, "folds": folds, "history": history}, ensure_ascii=False, indent=2)
     )
     if log:
         partial = len(folds) != df["fold"].nunique()

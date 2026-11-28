@@ -25,6 +25,7 @@ class Frame:
     position: np.ndarray | None  # ImagePositionPatient
     orientation: np.ndarray | None  # ImageOrientationPatient（6要素）
     instance_number: int | None
+    sop_uid: str | None = None  # SOPInstanceUID（マルチフレームでは全フレーム共通）
 
 
 def _float_array(value, n: int) -> np.ndarray | None:
@@ -69,6 +70,7 @@ def list_frames(series_dir: Path) -> tuple[list[Frame], list[str]]:
         n_frames = int(getattr(ds, "NumberOfFrames", 1) or 1)
         inst = getattr(ds, "InstanceNumber", None)
         inst = int(inst) if inst not in (None, "") else None
+        sop = str(getattr(ds, "SOPInstanceUID", "")) or None
         if n_frames == 1:
             frames.append(
                 Frame(
@@ -77,6 +79,7 @@ def list_frames(series_dir: Path) -> tuple[list[Frame], list[str]]:
                     position=_float_array(getattr(ds, "ImagePositionPatient", None), 3),
                     orientation=_float_array(getattr(ds, "ImageOrientationPatient", None), 6),
                     instance_number=inst,
+                    sop_uid=sop,
                 )
             )
         else:
@@ -90,6 +93,7 @@ def list_frames(series_dir: Path) -> tuple[list[Frame], list[str]]:
                         position=pos,
                         orientation=ori if ori is not None else top_ori,
                         instance_number=i,
+                        sop_uid=sop,
                     )
                 )
     return frames, errors
