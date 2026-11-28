@@ -13,7 +13,8 @@
 - Kaggle の上では /tmp に展開し、PYTHONPATH=src でジョブのコマンドを実行する
 - 作業フォルダは kaggle_jobs/<job>/（Kaggle のユーザー名が入るので .gitignore 対象）
 - Notebook は常に非公開。GPU を使うジョブは --yes-gpu を付けたときだけ送る（人間の許可を取ってから）
-- 受け取るのはログと小さいファイル（*.log / *.txt / *.json / *.csv）だけ。npz や重みは Kaggle に残す
+- 受け取るのはログと小さいファイル（*.log / *.txt / *.json / *.jsonl / *.csv）だけ。npz や重みは Kaggle に残す
+- folds.csv が必要なジョブ（with_folds）は、手元の folds.csv を埋め込む（ユーザーの了承済み、非公開 Notebook のみ）
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 JOBS_ROOT = REPO_ROOT / "kaggle_jobs"
 PAYLOAD_PATHS = ["src", "configs", "tests", "pyproject.toml"]
 COMPETITION = "rsna-intracranial-aneurysm-detection"
-SMALL_FILES = r".*\.(log|txt|json|csv)$"
+SMALL_FILES = r".*\.(log|txt|json|jsonl|csv)$"
 
 
 @dataclass
@@ -44,7 +45,8 @@ class Job:
     gpu: bool = False
     internet: bool = True
     timeout_sec: int = 3600
-    kernel_sources: list[str] = field(default_factory=list)  # 前のジョブの出力を入力にする
+    input_jobs: list[str] = field(default_factory=list)  # 前のジョブの出力（npz など）を入力にする
+    with_folds: bool = False  # 手元の folds.csv を埋め込む（非公開 Notebook にだけ送る）
 
 
 KAGGLE_PATHS = ["--paths", "configs/paths/kaggle.yaml"]
@@ -92,7 +94,16 @@ JOBS: dict[str, Job] = {
         description="前処理（全シリーズ）",
         timeout_sec=12 * 3600,
     ),
+    "train-exp001": Job(
+        commands=[["python", "-m", "rsna_aneurysm.cli", "train", "--exp", EXP001, *KAGGLE_PATHS]],
+        description="exp001 の学習（fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=3 * 3600,  # GPU の時間を使いすぎないための上限
+        input_jobs=["preprocess"],
+        with_folds=True,
+    ),
 }
+FOLDS_CSV = REPO_ROOT / "data" / "processed" / "folds.csv"
 
 RUNNER_TEMPLATE = '''\
 """rsna-aneurysm のジョブ「{job}」（scripts/kaggle_job.py が自動生成。手で編集しない）"""
@@ -100,6 +111,8 @@ import base64, importlib.util, io, json, os, subprocess, sys, tarfile, time
 
 PAYLOAD = "{payload}"
 COMMANDS = {commands}
+FOLDS_CSV = "{folds}"
+VOLUME_INPUT = {volume_input}
 WORK = "/tmp/repo"
 LOG = "/kaggle/working/job_log.txt"
 
@@ -127,6 +140,28 @@ if need:
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=False)
 
 env = dict(os.environ, PYTHONPATH=os.path.join(WORK, "src"))
+
+# 前処理済みボリューム（読み取り専用の入力）と folds.csv を /tmp/processed にまとめる
+if FOLDS_CSV or VOLUME_INPUT:
+    import glob
+    proc_root = "/tmp/processed"
+    os.makedirs(proc_root, exist_ok=True)
+    env["RSNA_PROCESSED_ROOT"] = proc_root
+    if FOLDS_CSV:
+        with open(os.path.join(proc_root, "folds.csv"), "wb") as f:
+            f.write(base64.b64decode(FOLDS_CSV))
+        log("folds.csv を配置しました")
+    if VOLUME_INPUT:
+        hits = set()
+        for depth in range(1, 5):
+            hits.update(h for h in glob.glob("/kaggle/input/" + "*/" * depth + "volumes_z*_s*") if os.path.isdir(h))
+        for h in sorted(hits):
+            dst = os.path.join(proc_root, os.path.basename(h))
+            if not os.path.exists(dst):
+                os.symlink(h, dst)
+            log(f"入力のボリューム: {{h}}（{{len(glob.glob(os.path.join(h, '*.npz')))}} 件）")
+        if not hits:
+            log("警告: 入力に前処理済みボリュームが見つかりません")
 versions = subprocess.run(
     [sys.executable, "-c",
      "import sys, torch, timm, pydicom, numpy, sklearn; "
@@ -153,6 +188,10 @@ for cmd in COMMANDS:
         status = rc
         break
 summary["status"] = "ok" if status == 0 else "failed"
+results = os.path.join(WORK, "experiments", "results.jsonl")
+if os.path.exists(results):  # Kaggle の上で記録された実験結果（手元で import-results で取り込む）
+    with open(results) as src, open("/kaggle/working/results_new.jsonl", "w") as dst:
+        dst.write(src.read())
 with open("/kaggle/working/job_summary.json", "w") as f:
     json.dump(summary, f, ensure_ascii=False, indent=2)
 log(f"ジョブ全体: {{summary['status']}}")
@@ -201,12 +240,33 @@ def build(job_name: str) -> Path:
     job_dir = JOBS_ROOT / job_name
     job_dir.mkdir(parents=True, exist_ok=True)
     payload = build_payload()
+    folds = ""
+    if job.with_folds:
+        if not FOLDS_CSV.exists():
+            raise SystemExit(f"folds.csv がありません: {FOLDS_CSV}（先に `rsna-aneurysm split`）")
+        folds = base64.b64encode(FOLDS_CSV.read_bytes()).decode()
     runner = RUNNER_TEMPLATE.format(
-        job=job_name, payload=payload, commands=json.dumps(job.commands)
+        job=job_name,
+        payload=payload,
+        commands=json.dumps(job.commands),
+        folds=folds,
+        volume_input=bool(job.input_jobs),
     )
     (job_dir / "run.py").write_text(runner, encoding="utf-8")
+    user = username()
+    commit = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, cwd=REPO_ROOT
+    ).stdout.strip()
+    dirty = bool(
+        subprocess.run(
+            ["git", "status", "--porcelain"], capture_output=True, text=True, cwd=REPO_ROOT
+        ).stdout.strip()
+    )
+    (job_dir / "push_info.json").write_text(
+        json.dumps({"git_commit": commit or None, "git_dirty": dirty}), encoding="utf-8"
+    )
     meta = {
-        "id": f"{username()}/{slug(job_name)}",
+        "id": f"{user}/{slug(job_name)}",
         "title": slug(job_name),
         "code_file": "run.py",
         "language": "python",
@@ -216,7 +276,7 @@ def build(job_name: str) -> Path:
         "enable_tpu": False,
         "enable_internet": job.internet,
         "dataset_sources": [],
-        "kernel_sources": job.kernel_sources,
+        "kernel_sources": [f"{user}/{slug(j)}" for j in job.input_jobs],
         "competition_sources": [COMPETITION],
         "model_sources": [],
     }
@@ -276,10 +336,30 @@ def output(job_name: str) -> Path:
     return out_dir
 
 
+def import_results(job_name: str) -> int:
+    """Kaggle で記録された実験結果を experiments/results.jsonl に追記する（git の情報は送った時点のもの）。"""
+    job_dir = JOBS_ROOT / job_name
+    src = job_dir / "output" / "results_new.jsonl"
+    if not src.exists():
+        raise SystemExit(f"結果がありません: {src}（先に output を実行）")
+    info = json.loads((job_dir / "push_info.json").read_text(encoding="utf-8"))
+    dst = REPO_ROOT / "experiments" / "results.jsonl"
+    lines = [
+        json.loads(line) for line in src.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    with dst.open("a", encoding="utf-8") as f:
+        for rec in lines:
+            rec.update(info, notes=(rec.get("notes") or "") + f"（Kaggle ジョブ {job_name}）")
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    print(f"{len(lines)} 件を {dst} に追記しました")
+    return len(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "action", choices=["build", "push", "status", "wait", "output", "run", "list"]
+        "action",
+        choices=["build", "push", "status", "wait", "output", "run", "list", "import-results"],
     )
     parser.add_argument("job", nargs="?", choices=list(JOBS))
     parser.add_argument(
@@ -302,6 +382,8 @@ def main(argv: list[str] | None = None) -> int:
         print(wait(args.job))
     elif args.action == "output":
         output(args.job)
+    elif args.action == "import-results":
+        import_results(args.job)
     elif args.action == "run":
         push(args.job, yes_gpu=args.yes_gpu)
         time.sleep(20)  # 送った直前のバージョンの状態を拾わないように
