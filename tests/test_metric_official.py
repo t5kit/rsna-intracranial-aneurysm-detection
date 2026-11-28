@@ -4,14 +4,16 @@
 data/external/official_metric.py に置く（data/ は .gitignore 対象）か、
 環境変数 RSNA_OFFICIAL_METRIC でそのパスを指定する。ファイルが無ければ skip する。
 
-公式の score() は Kaggle の標準の形 score(solution, submission, row_id_column_name) を想定。
-列は名前ではなく位置で突き合わされるため、gateway と同じく 13部位 → Aneurysm Present の順に並べる。
+公式の score(solution, submission, row_id_column_name, class_weights=None) は、
+row_id 列を消したあと列を名前ではなく位置で突き合わせる。class_weights を省略すると全列が同じ重みに
+なるため、gateway の列順（13部位 → Aneurysm Present）に並べ、重み [1]*13 + [13] を明示して渡す。
 """
 
 from __future__ import annotations
 
 import importlib.util
 import os
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -67,7 +69,11 @@ def _ours(y_true, y_pred, presence, locations):
 
 
 def _theirs(official, y_true, y_pred):
-    return official.score(y_true.copy(), y_pred.copy(), ROW_ID)
+    # 公式の score() は class_weights 省略時に「全列同じ重み」になる。
+    # コンペでは Kaggle 側の設定で渡していたので、ここで明示する（列順と同じく Present が最後）。
+    n_locations = y_true.shape[1] - 2  # row_id と Present を除く
+    class_weights = [1.0] * n_locations + [13.0]
+    return official.score(y_true.copy(), y_pred.copy(), ROW_ID, class_weights=class_weights)
 
 
 @pytest.mark.parametrize("seed", range(200))
@@ -103,14 +109,20 @@ def test_matches_official_with_imbalanced_labels(official, ordered_labels):
 
 
 def test_known_difference_single_class_column(official, ordered_labels):
-    """既知の違い：片方のクラスしかない列があると、公式はエラー、こちらはその列を飛ばす。
+    """既知の違い：片方のクラスしかない列があると、公式はスコアが出ない。こちらはその列を飛ばす。
 
+    公式の挙動は sklearn のバージョンで変わる。古い sklearn では roc_auc_score が ValueError を出し
+    ParticipantVisibleError になる。新しい sklearn（1.9 で確認）では警告付きで NaN を返し、スコアも NaN。
     全体のCVでは起きないが、fold ごとのスコアや小さな検証セットでは起きうる。
-    このテストが落ちたら（公式がエラーにしなくなったら）、違いの理解を見直す。
     """
     presence, locations, columns = ordered_labels
     y_true, y_pred = _frames(200, 0, columns)
     y_true[locations[0]] = 0
-    with pytest.raises(official.ParticipantVisibleError):
-        _theirs(official, y_true, y_pred)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            theirs = _theirs(official, y_true, y_pred)
+    except official.ParticipantVisibleError:
+        theirs = float("nan")
+    assert np.isnan(theirs)
     assert 0.0 <= _ours(y_true, y_pred, presence, locations) <= 1.0
