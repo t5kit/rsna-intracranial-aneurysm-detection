@@ -1,0 +1,116 @@
+"""公式メトリクス（Kaggle "Mean Weighted Columnwise AUCROC"）との一致を確かめる。
+
+公式のコードはリポジトリに含めない。Kaggle のメトリクス Notebook のコードを .py に保存し、
+data/external/official_metric.py に置く（data/ は .gitignore 対象）か、
+環境変数 RSNA_OFFICIAL_METRIC でそのパスを指定する。ファイルが無ければ skip する。
+
+公式の score() は Kaggle の標準の形 score(solution, submission, row_id_column_name) を想定。
+列は名前ではなく位置で突き合わされるため、gateway と同じく 13部位 → Aneurysm Present の順に並べる。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from rsna_aneurysm.evaluation import weighted_multilabel_auc
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OFFICIAL_PATH = Path(
+    os.environ.get("RSNA_OFFICIAL_METRIC", REPO_ROOT / "data" / "external" / "official_metric.py")
+)
+ROW_ID = "SeriesInstanceUID"
+
+
+@pytest.fixture(scope="module")
+def official():
+    if not OFFICIAL_PATH.exists():
+        pytest.skip(f"公式メトリクスがありません: {OFFICIAL_PATH}")
+    spec = importlib.util.spec_from_file_location("official_metric", OFFICIAL_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def ordered_labels(labels) -> tuple[str, list[str], list[str]]:
+    presence, locations = labels[0], labels[1:]
+    return presence, locations, [*locations, presence]  # 公式の列順（Present が最後）
+
+
+def _frames(n, seed, columns, *, ties=False, extremes=False):
+    rng = np.random.default_rng(seed)
+    y_true = pd.DataFrame(rng.integers(0, 2, size=(n, len(columns))), columns=columns)
+    pred = rng.random(size=(n, len(columns)))
+    if ties:
+        pred = np.round(pred, 1)  # 同じ値をたくさん作る
+    if extremes:
+        pred[rng.random(pred.shape) < 0.2] = 0.0
+        pred[rng.random(pred.shape) < 0.2] = 1.0
+    y_pred = pd.DataFrame(pred, columns=columns)
+    ids = [f"1.2.3.{i}" for i in range(n)]
+    y_true.insert(0, ROW_ID, ids)
+    y_pred.insert(0, ROW_ID, ids)
+    return y_true, y_pred
+
+
+def _ours(y_true, y_pred, presence, locations):
+    cols = [presence, *locations]
+    return weighted_multilabel_auc(
+        y_true[cols], y_pred[cols], presence_label=presence, location_labels=locations
+    )
+
+
+def _theirs(official, y_true, y_pred):
+    return official.score(y_true.copy(), y_pred.copy(), ROW_ID)
+
+
+@pytest.mark.parametrize("seed", range(200))
+@pytest.mark.parametrize("variant", ["plain", "ties", "extremes"])
+def test_matches_official(official, ordered_labels, seed, variant):
+    presence, locations, columns = ordered_labels
+    y_true, y_pred = _frames(
+        50 + seed, seed, columns, ties=variant == "ties", extremes=variant == "extremes"
+    )
+    assert _ours(y_true, y_pred, presence, locations) == pytest.approx(
+        _theirs(official, y_true, y_pred), abs=1e-9
+    )
+
+
+def test_matches_official_with_imbalanced_labels(official, ordered_labels):
+    """実データに近い、正例の少ない部位ラベル。"""
+    presence, locations, columns = ordered_labels
+    rng = np.random.default_rng(0)
+    n = 2000
+    locs = rng.random((n, len(locations))) < 0.03
+    y_true = pd.DataFrame(locs.astype(int), columns=locations)
+    y_true[presence] = locs.any(axis=1).astype(int)
+    y_true = y_true[columns]
+    y_pred = pd.DataFrame(
+        rng.random((n, len(columns))) * 0.5 + 0.3 * y_true.to_numpy(), columns=columns
+    )
+    ids = [f"1.2.3.{i}" for i in range(n)]
+    y_true.insert(0, ROW_ID, ids)
+    y_pred.insert(0, ROW_ID, ids)
+    assert _ours(y_true, y_pred, presence, locations) == pytest.approx(
+        _theirs(official, y_true, y_pred), abs=1e-9
+    )
+
+
+def test_known_difference_single_class_column(official, ordered_labels):
+    """既知の違い：片方のクラスしかない列があると、公式はエラー、こちらはその列を飛ばす。
+
+    全体のCVでは起きないが、fold ごとのスコアや小さな検証セットでは起きうる。
+    このテストが落ちたら（公式がエラーにしなくなったら）、違いの理解を見直す。
+    """
+    presence, locations, columns = ordered_labels
+    y_true, y_pred = _frames(200, 0, columns)
+    y_true[locations[0]] = 0
+    with pytest.raises(official.ParticipantVisibleError):
+        _theirs(official, y_true, y_pred)
+    assert 0.0 <= _ours(y_true, y_pred, presence, locations) <= 1.0
