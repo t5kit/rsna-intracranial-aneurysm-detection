@@ -2,6 +2,7 @@
 
   rsna-aneurysm download [--all]          コンペのデータを取得（既定はCSVのみ）
   rsna-aneurysm split                     CVの分割（folds.csv）を作って固定する（初回のみ）
+  rsna-aneurysm preprocess --exp <yaml>   DICOMを縮小ボリューム（npz）にする（Kaggle上で実行）
   rsna-aneurysm train --exp <yaml>        CVで学習・評価し、結果を記録する
   rsna-aneurysm predict                   推論（未実装）
   rsna-aneurysm tags --series-root <dir>  DICOMタグ（IDのみ）をCSVに書き出す（Kaggle上で実行）
@@ -78,6 +79,14 @@ def cmd_split(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_preprocess(args: argparse.Namespace) -> int:
+    from rsna_aneurysm.preprocess import run_preprocess
+
+    cfg = load_config(args.exp, paths=args.paths)
+    n_err = run_preprocess(cfg, limit=args.limit, n_jobs=args.n_jobs, overwrite=args.overwrite)
+    return 0 if n_err == 0 or not args.strict else 1
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     from rsna_aneurysm.train import run_cv
 
@@ -138,6 +147,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="既存の folds.csv を上書き（通常は使わない）"
     )
     p.set_defaults(func=cmd_split)
+
+    p = sub.add_parser("preprocess", help="DICOMを縮小ボリューム（npz）にする")
+    add_paths(p)
+    p.add_argument(
+        "--exp", type=Path, required=True, help="configs/exp/*.yaml（volume の設定を読む）"
+    )
+    p.add_argument("--limit", type=int, default=None, help="先頭の N シリーズだけ（お試し用）")
+    p.add_argument("--n-jobs", type=int, default=1, help="並列に処理するプロセス数")
+    p.add_argument("--overwrite", action="store_true", help="既存の npz も作り直す")
+    p.add_argument("--strict", action="store_true", help="1件でも失敗したら終了コード 1")
+    p.set_defaults(func=cmd_preprocess)
 
     p = sub.add_parser("train", help="CVで学習・評価する")
     add_paths(p)

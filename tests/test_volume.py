@@ -1,0 +1,90 @@
+"""偽の DICOM でボリュームの読み込みを確かめる（実データは使わない）。"""
+
+import numpy as np
+import pytest
+from dicom_fakes import write_multiframe, write_series, write_slice
+
+from rsna_aneurysm.dataio.volume import (
+    list_frames,
+    load_volume,
+    normalize_uint8,
+    read_frames,
+    select_indices,
+    sort_frames,
+)
+
+
+def _values(frames):
+    return [float(a.mean()) for a in read_frames(frames)]
+
+
+def test_sorted_by_position_not_filename(tmp_path):
+    write_series(tmp_path / "s", n=6)
+    frames, errors = list_frames(tmp_path / "s")
+    assert errors == []
+    assert _values(sort_frames(frames)) == [0, 10, 20, 30, 40, 50]
+
+
+def test_falls_back_to_instance_number(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    for file_i, inst in enumerate([3, 1, 2]):
+        write_slice(d / f"{file_i}.dcm", np.full((8, 8), inst, np.uint16), z=None, instance=inst)
+    assert _values(sort_frames(list_frames(d)[0])) == [1, 2, 3]
+
+
+def test_rescale_and_monochrome1(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    px = np.array([[0, 10], [20, 30]], dtype=np.uint16)
+    write_slice(d / "a.dcm", px, z=0, instance=1, RescaleSlope=2, RescaleIntercept=-5)
+    write_slice(d / "b.dcm", px, z=1, instance=2, PhotometricInterpretation="MONOCHROME1")
+    a, b = read_frames(sort_frames(list_frames(d)[0]))
+    expected = px.astype(np.float32)
+    np.testing.assert_allclose(a, expected * 2 - 5)
+    np.testing.assert_allclose(b, 30 - expected)  # 白黒を反転
+
+
+def test_multiframe_sorted_by_per_frame_position(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    frames = np.stack([np.full((8, 8), v, np.uint16) for v in [20, 0, 10]])
+    write_multiframe(d / "mf.dcm", frames, zs=[5.0, -5.0, 0.0])
+    assert _values(sort_frames(list_frames(d)[0])) == [0, 10, 20]
+
+
+def test_broken_file_is_skipped(tmp_path):
+    write_series(tmp_path / "s", n=4)
+    (tmp_path / "s" / "zzz.dcm").write_bytes(b"not a dicom")
+    frames, errors = list_frames(tmp_path / "s")
+    assert len(frames) == 4
+    assert len(errors) == 1
+
+
+def test_select_indices():
+    assert select_indices(10, 4).tolist() == [0, 3, 6, 9]
+    assert select_indices(2, 4).tolist() == [0, 0, 1, 1]  # 足りなければ重複して埋める
+    assert select_indices(3, None).tolist() == [0, 1, 2]
+
+
+def test_normalize_uint8():
+    vol = np.linspace(0, 1000, 1000, dtype=np.float32).reshape(10, 10, 10)
+    out = normalize_uint8(vol)
+    assert out.dtype == np.uint8
+    assert out.min() == 0 and out.max() == 255
+    assert normalize_uint8(np.ones((2, 2, 2))).max() == 0  # 一定値なら 0
+
+
+def test_load_volume_shape_and_order(tmp_path):
+    write_series(tmp_path / "s", n=10, shape=(16, 20))
+    vol, info = load_volume(tmp_path / "s", n_slices=4, image_size=32)
+    assert vol.shape == (4, 32, 32) and vol.dtype == np.uint8
+    assert info["n_frames"] == 10 and (info["orig_h"], info["orig_w"]) == (16, 20)
+    means = vol.reshape(4, -1).mean(axis=1)
+    assert np.all(np.diff(means) > 0)  # 位置の順に明るくなる
+
+
+def test_load_volume_empty_dir_raises(tmp_path):
+    (tmp_path / "s").mkdir()
+    with pytest.raises(ValueError):
+        load_volume(tmp_path / "s", n_slices=4, image_size=32)

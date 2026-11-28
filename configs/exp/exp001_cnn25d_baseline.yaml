@@ -1,0 +1,32 @@
+# 最初の画像ベースライン：2.5D の 2D-CNN ＋ スライス方向の max 集約。
+# シリーズ単位のラベルだけで学習する（localizer はまだ使わない）。データ拡張なし。
+# まず fold 0 だけで、パイプラインが動くことと、おおよそのスコアを確かめる。
+#
+# 1. 前処理（Kaggle の CPU Notebook）:
+#    rsna-aneurysm preprocess --exp configs/exp/exp001_cnn25d_baseline.yaml --paths configs/paths/kaggle.yaml --n-jobs 4
+# 2. 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#    rsna-aneurysm train --exp configs/exp/exp001_cnn25d_baseline.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp001_cnn25d_baseline
+  description: 2.5D EfficientNet-B0（64スライス×256px）＋ max 集約、シリーズ単位のラベルのみ
+
+volume:
+  n_slices: 64      # 位置順に等間隔で選ぶスライス数
+  image_size: 256   # 各スライスを 256×256 に縮小（縦横比は保たない）
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b0
+    pretrained: true
+    pooling: max
+    epochs: 10
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42

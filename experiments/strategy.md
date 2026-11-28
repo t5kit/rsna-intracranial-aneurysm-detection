@@ -34,7 +34,11 @@
 - [x] 計算資源の方針を決める → 無料枠のみ（決定事項を参照）
 - [x] 上位の解法を読む（下の「上位解法の調査」）
 - [ ] ベースにする手法を決める
-- [ ] 画像ベースライン
+- [ ] 画像ベースライン（exp001：2.5D EfficientNet-B0 ＋ max 集約）
+  - [x] コード（前処理・モデル・学習）と合成データのテスト。Kaggle（CPU）でも torch 込みで全テスト通過
+  - [ ] 前処理のお試し（50シリーズ）→ 全シリーズ
+  - [ ] fold 0 の学習（GPU、要許可）
+- 手元に torch を入れず、`scripts/kaggle_job.py` で Kaggle Notebook にコードを送って実行する（結果はログと小さいファイルだけ受け取る）
 
 ## 評価指標：公式との違い（2026-11-28 調査、evaluation/ は未変更）
 - 公式は Kaggle の「Mean Weighted Columnwise AUCROC」（Apache-2.0）。列ごとに roc_auc_score → 重み（Present=13、部位=1）を合計1に正規化して加重和

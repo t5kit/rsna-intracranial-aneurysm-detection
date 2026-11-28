@@ -1,0 +1,181 @@
+"""1シリーズ分の DICOM を、スライスの位置順に並んだボリュームとして読む。
+
+- まず全ファイルのヘッダーだけを読み（stop_before_pixels）、スライスの位置で並べる
+- 位置の順に等間隔で n_slices 枚を選び、その画素だけを読む（全スライスは読まない）
+- マルチフレーム（1ファイルに複数スライス）にも対応する
+- 並べ方の優先順位：ImagePositionPatient をスライスの法線に射影した値 → InstanceNumber → ファイル名
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pydicom
+from scipy import ndimage
+
+
+@dataclass
+class Frame:
+    """並べ替えの単位（シングルフレームなら1ファイル、マルチフレームなら1フレーム）。"""
+
+    path: Path
+    frame_index: int | None  # マルチフレームのときのフレーム番号
+    position: np.ndarray | None  # ImagePositionPatient
+    orientation: np.ndarray | None  # ImageOrientationPatient（6要素）
+    instance_number: int | None
+
+
+def _float_array(value, n: int) -> np.ndarray | None:
+    try:
+        arr = np.asarray([float(v) for v in value], dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    return arr if arr.shape == (n,) else None
+
+
+def _per_frame_geometry(ds, i: int) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """マルチフレームの i 番目のフレームの位置と向き。無ければ None。"""
+    pos = ori = None
+    try:
+        item = ds.PerFrameFunctionalGroupsSequence[i]
+        pos = _float_array(item.PlanePositionSequence[0].ImagePositionPatient, 3)
+    except (AttributeError, IndexError):
+        pass
+    for seq_name in ("PerFrameFunctionalGroupsSequence", "SharedFunctionalGroupsSequence"):
+        try:
+            seq = getattr(ds, seq_name)
+            item = seq[i] if seq_name.startswith("PerFrame") else seq[0]
+            ori = _float_array(item.PlaneOrientationSequence[0].ImageOrientationPatient, 6)
+        except (AttributeError, IndexError):
+            continue
+        if ori is not None:
+            break
+    return pos, ori
+
+
+def list_frames(series_dir: Path) -> tuple[list[Frame], list[str]]:
+    """ヘッダーだけを読んで Frame の一覧を作る。読めなかったファイルのエラーも返す。"""
+    files = sorted(p for p in Path(series_dir).iterdir() if p.suffix.lower() == ".dcm")
+    frames: list[Frame] = []
+    errors: list[str] = []
+    for path in files:
+        try:
+            ds = pydicom.dcmread(path, stop_before_pixels=True)
+        except Exception as e:  # 壊れたファイルは飛ばす
+            errors.append(f"{path.name}: {type(e).__name__}")
+            continue
+        n_frames = int(getattr(ds, "NumberOfFrames", 1) or 1)
+        inst = getattr(ds, "InstanceNumber", None)
+        inst = int(inst) if inst not in (None, "") else None
+        if n_frames == 1:
+            frames.append(
+                Frame(
+                    path=path,
+                    frame_index=None,
+                    position=_float_array(getattr(ds, "ImagePositionPatient", None), 3),
+                    orientation=_float_array(getattr(ds, "ImageOrientationPatient", None), 6),
+                    instance_number=inst,
+                )
+            )
+        else:
+            top_ori = _float_array(getattr(ds, "ImageOrientationPatient", None), 6)
+            for i in range(n_frames):
+                pos, ori = _per_frame_geometry(ds, i)
+                frames.append(
+                    Frame(
+                        path=path,
+                        frame_index=i,
+                        position=pos,
+                        orientation=ori if ori is not None else top_ori,
+                        instance_number=i,
+                    )
+                )
+    return frames, errors
+
+
+def sort_frames(frames: list[Frame]) -> list[Frame]:
+    """スライスの位置順に並べる。"""
+    if not frames:
+        return frames
+    ori = next((f.orientation for f in frames if f.orientation is not None), None)
+    if ori is not None and all(f.position is not None for f in frames):
+        normal = np.cross(ori[:3], ori[3:])
+        if np.linalg.norm(normal) > 0:
+            return sorted(frames, key=lambda f: float(np.dot(f.position, normal)))
+    if all(f.instance_number is not None for f in frames):
+        return sorted(frames, key=lambda f: (f.instance_number, f.path.name))
+    return sorted(frames, key=lambda f: (f.path.name, f.frame_index or 0))
+
+
+def select_indices(n_total: int, n: int | None) -> np.ndarray:
+    """0..n_total-1 から等間隔に n 個選ぶ（n_total < n なら重複して埋める）。None なら全部。"""
+    if n is None:
+        return np.arange(n_total)
+    return np.linspace(0, n_total - 1, n).round().astype(int)
+
+
+def _to_float_image(ds, arr: np.ndarray) -> np.ndarray:
+    arr = arr.astype(np.float32)
+    if arr.ndim == 3:  # カラー（SamplesPerPixel=3）はグレースケールに
+        arr = arr.mean(axis=-1)
+    slope = float(getattr(ds, "RescaleSlope", 1) or 1)
+    intercept = float(getattr(ds, "RescaleIntercept", 0) or 0)
+    arr = arr * slope + intercept
+    if str(getattr(ds, "PhotometricInterpretation", "")).upper() == "MONOCHROME1":
+        arr = arr.max() - arr
+    return arr
+
+
+def read_frames(frames: list[Frame]) -> list[np.ndarray]:
+    """選んだ Frame の画素を読む（同じファイルは1回だけ読む）。"""
+    cache: dict[Path, tuple] = {}
+    out: list[np.ndarray] = []
+    for f in frames:
+        if f.path not in cache:
+            ds = pydicom.dcmread(f.path)
+            cache[f.path] = (ds, ds.pixel_array)
+        ds, pixels = cache[f.path]
+        arr = pixels if f.frame_index is None else pixels[f.frame_index]
+        out.append(_to_float_image(ds, arr))
+    return out
+
+
+def resize_slices(slices: list[np.ndarray], size: int) -> np.ndarray:
+    """各スライスを size×size に縮小・拡大して (Z, size, size) にする（縦横比は保たない）。"""
+    out = np.empty((len(slices), size, size), dtype=np.float32)
+    for i, s in enumerate(slices):
+        zoom = (size / s.shape[0], size / s.shape[1])
+        resized = ndimage.zoom(s, zoom, order=1)
+        out[i] = resized[:size, :size]  # 丸めで1ピクセル大きくなることがあるため
+    return out
+
+
+def normalize_uint8(vol: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.5) -> np.ndarray:
+    """ボリューム全体のパーセンタイルで 0〜255 に正規化する（モダリティによらず同じ処理）。"""
+    lo, hi = np.percentile(vol, [low_pct, high_pct])
+    if hi <= lo:
+        return np.zeros(vol.shape, dtype=np.uint8)
+    scaled = (np.clip(vol, lo, hi) - lo) / (hi - lo)
+    return (scaled * 255).round().astype(np.uint8)
+
+
+def load_volume(
+    series_dir: Path, *, n_slices: int | None, image_size: int
+) -> tuple[np.ndarray, dict]:
+    """(Z, image_size, image_size) の uint8 ボリュームと、件数などの情報を返す。"""
+    frames, errors = list_frames(series_dir)
+    if not frames:
+        raise ValueError(f"読めるスライスがありません（エラー {len(errors)} 件）")
+    frames = sort_frames(frames)
+    chosen = [frames[i] for i in select_indices(len(frames), n_slices)]
+    slices = read_frames(chosen)
+    info = {
+        "n_frames": len(frames),
+        "n_bad_files": len(errors),
+        "orig_h": int(slices[0].shape[0]),
+        "orig_w": int(slices[0].shape[1]),
+    }
+    vol = normalize_uint8(resize_slices(slices, image_size))
+    return vol, info
