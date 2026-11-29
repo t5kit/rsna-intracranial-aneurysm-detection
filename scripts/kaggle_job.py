@@ -188,9 +188,30 @@ JOBS: dict[str, Job] = {
     ),
     "train-exp006-f1234": Job(
         commands=[[*_train(EXP006)[0], "--folds", "1", "2", "3", "4"]],
-        description="exp006 の残りの fold 1〜4（fold 0 は train-exp006 のものを使う、GPU T4×2）",
+        description="exp006 の残りの fold 1〜4（1プロセスで連続。fold 2 の途中でメモリ不足で止まった）",
         gpu=True,
-        timeout_sec=int(5.5 * 3600),  # 1 fold 約73分 × 4。fold ごとに oof.csv を書き出す
+        timeout_sec=int(5.5 * 3600),
+        input_jobs=["preprocess", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp006-f234": Job(
+        # fold ごとに別プロセスで回して、メモリが fold をまたいでたまらないようにする。
+        # oof.csv は毎回上書きされるので、fold ごとの名前でコピーして残す
+        commands=[
+            cmd
+            for k in ("2", "3", "4")
+            for cmd in (
+                [*_train(EXP006)[0], "--folds", k],
+                [
+                    "cp",
+                    "/kaggle/working/outputs/exp006_cnn25d_flip_8ep/oof.csv",
+                    f"/kaggle/working/oof_exp006_fold{k}.csv",
+                ],
+            )
+        ],
+        description="exp006 の残りの fold 2〜4（fold ごとに別プロセス、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(4.5 * 3600),  # 1 fold 約73分 × 3
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
         with_folds=True,
     ),

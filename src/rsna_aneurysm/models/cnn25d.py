@@ -161,6 +161,19 @@ class Net25D(nn.Module):
         return logits
 
 
+def memory_info() -> str:
+    """Linux なら「空き / 全体」のメモリ（GB）。Kaggle で強制終了の原因を調べるため。"""
+    try:
+        info = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                key, value = line.split(":", 1)
+                info[key] = int(value.split()[0]) / 1024**2  # kB → GB
+        return f"空きメモリ {info['MemAvailable']:.1f}/{info['MemTotal']:.1f}GB"
+    except (OSError, KeyError, ValueError):
+        return ""
+
+
 def seed_everything(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -416,7 +429,8 @@ class CNN25D:
                     msg += f" スコア {rec['valid_score']:.4f}"
             rec["seconds"] = time.monotonic() - start
             self.history.append(rec)
-            print(msg + f"（{rec['seconds']:.0f}秒）", flush=True)
+            mem = memory_info()
+            print(msg + f"（{rec['seconds']:.0f}秒{'、' + mem if mem else ''}）", flush=True)
         return self
 
     @torch.no_grad()
