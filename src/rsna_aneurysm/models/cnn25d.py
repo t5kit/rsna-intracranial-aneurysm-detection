@@ -14,6 +14,7 @@ torch / timm が必要：`uv sync --extra train`
 
 from __future__ import annotations
 
+import gc
 import random
 import time
 from collections.abc import Callable
@@ -169,8 +170,13 @@ def memory_info() -> str:
             for line in f:
                 key, value = line.split(":", 1)
                 info[key] = int(value.split()[0]) / 1024**2  # kB → GB
-        return f"空きメモリ {info['MemAvailable']:.1f}/{info['MemTotal']:.1f}GB"
-    except (OSError, KeyError, ValueError):
+        with open("/proc/self/status") as f:
+            rss = next(int(x.split()[1]) for x in f if x.startswith("VmRSS")) / 1024**2
+        return (
+            f"空きメモリ {info['MemAvailable']:.1f}/{info['MemTotal']:.1f}GB、"
+            f"このプロセス {rss:.1f}GB"
+        )
+    except (OSError, KeyError, ValueError, StopIteration):
         return ""
 
 
@@ -195,6 +201,7 @@ class CNN25D:
         lr: float = 3e-4,
         weight_decay: float = 1e-2,
         num_workers: int = 2,
+        pin_memory: bool = False,
         device: str = "auto",
         amp: bool = True,
         seed: int = 42,
@@ -216,6 +223,10 @@ class CNN25D:
         self.lr = lr
         self.weight_decay = weight_decay
         self.num_workers = num_workers
+        # 既定はオフ。exp006 では学習中に空きメモリが 1エポック約 1.8GB ずつ減った。
+        # データの読み込みだけでは減らないことを確認済み（scripts/diag_memory.py）なので、
+        # GPU 側で解放されないメモリ（ピン留めメモリのキャッシュなど）を疑って外している。結果は変わらない
+        self.pin_memory = pin_memory
         self.amp = amp
         self.seed = seed
         self.aux_slice_weight = float(aux_slice_weight)
@@ -323,7 +334,7 @@ class CNN25D:
             batch_size=self.batch_size,
             shuffle=shuffle,
             num_workers=self.num_workers,
-            pin_memory=self.device.type == "cuda",
+            pin_memory=self.pin_memory and self.device.type == "cuda",
             drop_last=shuffle and len(paths) > self.batch_size,
             generator=g,
         )
@@ -429,6 +440,7 @@ class CNN25D:
                     msg += f" スコア {rec['valid_score']:.4f}"
             rec["seconds"] = time.monotonic() - start
             self.history.append(rec)
+            gc.collect()
             mem = memory_info()
             print(msg + f"（{rec['seconds']:.0f}秒{'、' + mem if mem else ''}）", flush=True)
         return self

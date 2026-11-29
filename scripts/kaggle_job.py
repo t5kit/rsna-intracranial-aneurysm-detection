@@ -33,7 +33,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JOBS_ROOT = REPO_ROOT / "kaggle_jobs"
-PAYLOAD_PATHS = ["src", "configs", "tests", "pyproject.toml"]
+PAYLOAD_PATHS = ["src", "configs", "tests", "pyproject.toml", "scripts/diag_memory.py"]
 COMPETITION = "rsna-intracranial-aneurysm-detection"
 SMALL_FILES = r".*\.(log|txt|json|jsonl|csv)$"
 
@@ -183,6 +183,13 @@ JOBS: dict[str, Job] = {
         description="exp006 の学習（exp005 を 8エポック、GPU T4×2）",
         gpu=True,
         timeout_sec=2 * 3600,
+        input_jobs=["preprocess", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "diag-memory": Job(
+        commands=[["python", "scripts/diag_memory.py", EXP006, KAGGLE_PATHS[1]]],
+        description="メモリがたまる原因の診断（DataLoader だけを3エポック、CPU）",
+        timeout_sec=3600,
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
