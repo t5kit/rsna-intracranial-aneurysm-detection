@@ -1,0 +1,33 @@
+# exp003 からの変更は1つ：補助の損失で陽性のマスの重みを 50 にする（pos_weight）。
+# exp003 では補助の正解の陽性が 64枚×14列のうち数マスしかなく（陰性:陽性 ≈ 150:1 以上）、
+# 補助の loss が 2エポック目で 0.015 まで下がって、ほぼ効いていなかった。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp004_cnn25d_aux_posw50.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp004_cnn25d_aux_posw50
+  description: exp003 の補助の損失で、陽性のマスの重みを 50 にする
+
+volume:
+  n_slices: 64
+  image_size: 256
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b0
+    pretrained: true
+    pooling: max
+    epochs: 5
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50

@@ -153,6 +153,7 @@ class CNN25D:
         seed: int = 42,
         aux_slice_weight: float = 0.0,
         aux_radius: float = 1.0,
+        aux_pos_weight: float = 1.0,
         localizer_slices: str | Path | None = None,
         presence_label: str | None = None,
     ):
@@ -170,6 +171,8 @@ class CNN25D:
         self.seed = seed
         self.aux_slice_weight = float(aux_slice_weight)
         self.aux_radius = float(aux_radius)
+        # 補助の正解は陽性のマスがごく少ない（64枚×14列のうち数マス）ので、陽性の重みを上げられる
+        self.aux_pos_weight = float(aux_pos_weight)
         self.localizer_slices = Path(localizer_slices) if localizer_slices else None
         self.presence_label = presence_label  # 補助の正解で、部位と同じスライスを陽性にする列
         self.history: list[dict] = []  # エポックごとの学習・検証の記録
@@ -301,6 +304,7 @@ class CNN25D:
         self.net = net
 
         loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets)
+        aux_pw = torch.tensor(self.aux_pos_weight, device=self.device)
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         sched = torch.optim.lr_scheduler.OneCycleLR(
             opt, max_lr=self.lr, total_steps=max(1, self.epochs * len(loader)), pct_start=0.1
@@ -318,7 +322,7 @@ class CNN25D:
                         logits, slice_logits = net(x, with_slices=True)
                         loss = F.binary_cross_entropy_with_logits(logits.float(), y)
                         per = F.binary_cross_entropy_with_logits(
-                            slice_logits.float(), st, reduction="none"
+                            slice_logits.float(), st, reduction="none", pos_weight=aux_pw
                         ).mean(dim=(1, 2))
                         aux_loss = (per * mask).sum() / mask.sum().clamp(min=1.0)
                         total_aux += aux_loss.item() * len(x)

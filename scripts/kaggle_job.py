@@ -53,6 +53,7 @@ KAGGLE_PATHS = ["--paths", "configs/paths/kaggle.yaml"]
 EXP001 = "configs/exp/exp001_cnn25d_baseline.yaml"
 EXP002 = "configs/exp/exp002_cnn25d_5ep.yaml"
 EXP003 = "configs/exp/exp003_cnn25d_aux_slice.yaml"
+EXP004 = "configs/exp/exp004_cnn25d_aux_posw50.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -137,6 +138,14 @@ JOBS: dict[str, Job] = {
     "train-exp003": Job(
         commands=_train(EXP003),
         description="exp003 の学習（fold 0、5エポック＋スライスの補助の損失、GPU T4×2）",
+        gpu=True,
+        timeout_sec=2 * 3600,
+        input_jobs=["preprocess", "localize-slices"],
+        with_folds=True,
+    ),
+    "train-exp004": Job(
+        commands=_train(EXP004),
+        description="exp004 の学習（exp003 ＋ 補助の陽性の重み 50、GPU T4×2）",
         gpu=True,
         timeout_sec=2 * 3600,
         input_jobs=["preprocess", "localize-slices"],

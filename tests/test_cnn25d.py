@@ -148,6 +148,7 @@ def test_aux_slice_loss_and_valid_history(synthetic_data, labels):
         "num_workers": 0,
         "device": "cpu",
         "aux_slice_weight": 1.0,
+        "aux_pos_weight": 50.0,
     }
     exp.write_text(
         yaml.safe_dump(
