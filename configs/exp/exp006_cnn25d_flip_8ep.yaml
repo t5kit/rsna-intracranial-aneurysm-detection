@@ -1,0 +1,34 @@
+# exp005 からの変更は1つ：エポック数 5 → 8。
+# exp005 では左右反転で過学習が減った（学習 loss が下がりにくくなった）が、5エポックでは検証スコアが頭打ち。
+# 長く学習すれば反転の効果が出るかを確かめる。向きの表と localizer の対応表は exp005 と同じものを使う。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp006_cnn25d_flip_8ep.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp006_cnn25d_flip_8ep
+  description: exp005 のエポック数を 8 にする
+
+volume:
+  n_slices: 64
+  image_size: 256
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b0
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50
+    flip_prob: 0.5
