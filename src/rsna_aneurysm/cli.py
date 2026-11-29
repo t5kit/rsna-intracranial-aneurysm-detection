@@ -6,6 +6,7 @@
   rsna-aneurysm localize-slices --exp <yaml>  localizer をスライス番号に直す（Kaggle上で実行）
   rsna-aneurysm series-geometry --exp <yaml>  患者の左右がどの軸かを調べる（Kaggle上で実行）
   rsna-aneurysm train --exp <yaml>        CVで学習・評価し、結果を記録する
+  rsna-aneurysm merge-oof --exp <yaml> <oof.csv>...  別々に回した fold の OOF をまとめて CV を出す
   rsna-aneurysm predict                   推論（未実装）
   rsna-aneurysm tags --series-root <dir>  DICOMタグ（IDのみ）をCSVに書き出す（Kaggle上で実行）
   rsna-aneurysm results                   記録済みの実験を一覧表示する
@@ -109,7 +110,15 @@ def cmd_train(args: argparse.Namespace) -> int:
     from rsna_aneurysm.train import run_cv
 
     cfg = load_config(args.exp, paths=args.paths)
-    run_cv(cfg, log=not args.no_log)
+    run_cv(cfg, log=not args.no_log, folds=args.folds)
+    return 0
+
+
+def cmd_merge_oof(args: argparse.Namespace) -> int:
+    from rsna_aneurysm.train import merge_oof
+
+    cfg = load_config(args.exp, paths=args.paths)
+    merge_oof(cfg, args.oof, log=not args.no_log, notes=args.notes)
     return 0
 
 
@@ -197,7 +206,24 @@ def build_parser() -> argparse.ArgumentParser:
     add_paths(p)
     p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml")
     p.add_argument("--no-log", action="store_true", help="results.jsonl に記録しない")
+    p.add_argument(
+        "--folds",
+        type=int,
+        nargs="+",
+        default=None,
+        help="回す fold（設定の train.folds より優先）",
+    )
     p.set_defaults(func=cmd_train)
+
+    p = sub.add_parser("merge-oof", help="別々に回した fold の OOF をまとめて CV を出す")
+    add_paths(p)
+    p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml（実験名とラベル）")
+    p.add_argument(
+        "oof", type=Path, nargs="+", help="oof.csv（fold 列つき）。fold が重なれば後のものを使う"
+    )
+    p.add_argument("--no-log", action="store_true", help="results.jsonl に記録しない")
+    p.add_argument("--notes", default="", help="results.jsonl の notes に書く")
+    p.set_defaults(func=cmd_merge_oof)
 
     p = sub.add_parser("predict", help="推論（未実装）")
     add_paths(p)

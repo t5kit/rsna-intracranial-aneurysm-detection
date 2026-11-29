@@ -186,6 +186,14 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    "train-exp006-f1234": Job(
+        commands=[[*_train(EXP006)[0], "--folds", "1", "2", "3", "4"]],
+        description="exp006 の残りの fold 1〜4（fold 0 は train-exp006 のものを使う、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(5.5 * 3600),  # 1 fold 約73分 × 4。fold ごとに oof.csv を書き出す
+        input_jobs=["preprocess", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
 }
 FOLDS_CSV = REPO_ROOT / "data" / "processed" / "folds.csv"
 
