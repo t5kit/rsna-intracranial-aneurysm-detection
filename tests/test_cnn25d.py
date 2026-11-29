@@ -139,6 +139,10 @@ def test_aux_slice_loss_and_valid_history(synthetic_data, labels):
         ],
     ).to_csv(synthetic_data / "processed" / "localizer_slices.csv", index=False)
 
+    axes = ["w", "z", ""] * (len(df) // 3 + 1)
+    pd.DataFrame(
+        {"SeriesInstanceUID": df["SeriesInstanceUID"], "lr_axis": axes[: len(df)], "status": "ok"}
+    ).to_csv(synthetic_data / "processed" / "series_geometry.csv", index=False)
     exp = synthetic_data / "exp.yaml"
     params = {
         "backbone": "resnet18",
@@ -149,6 +153,7 @@ def test_aux_slice_loss_and_valid_history(synthetic_data, labels):
         "device": "cpu",
         "aux_slice_weight": 1.0,
         "aux_pos_weight": 50.0,
+        "flip_prob": 0.5,
     }
     exp.write_text(
         yaml.safe_dump(
@@ -200,3 +205,38 @@ def test_aux_requires_localizer_table(synthetic_data):
     assert main(["split"]) == 0
     with pytest.raises(FileNotFoundError, match="localize-slices"):
         main(["train", "--exp", str(exp), "--no-log"])
+
+
+def test_lr_swap_index(labels):
+    from rsna_aneurysm.models.cnn25d import lr_swap_index
+
+    swap = lr_swap_index(labels)
+    swapped = [labels[i] for i in swap]
+    for a, b in zip(labels, swapped, strict=True):
+        if a.startswith("Left "):
+            assert b == "Right " + a[5:]
+        elif a.startswith("Right "):
+            assert b == "Left " + a[6:]
+        else:
+            assert a == b  # Present、AComm、Basilar Tip などはそのまま
+    assert sorted(swap.tolist()) == list(range(len(labels)))
+
+
+@pytest.mark.parametrize(("axis", "dim"), [("w", 2), ("h", 1), ("z", 0)])
+def test_flip_swaps_labels_along_lr_axis(tmp_path, axis, dim):
+    from rsna_aneurysm.models.cnn25d import VolumeDataset
+
+    vol = np.arange(2 * 3 * 4, dtype=np.uint8).reshape(2, 3, 4)
+    np.savez_compressed(tmp_path / "a.npz", vol=vol)
+    y = np.array([[1, 0, 1]], np.float32)  # [Present, Left X, Right X] の想定 → 入れ替え
+    st = np.array([[1, 1, 0], [0, 0, 0]], np.float32)  # 1枚目の Left
+    swap = np.array([0, 2, 1])
+    ds = VolumeDataset([tmp_path / "a.npz"], y, [st], flip_prob=1.0, lr_axes=[axis], swap=swap)
+    v, yy, sst, mask = ds[0]
+    np.testing.assert_allclose(v.numpy(), np.flip(vol, dim) / 255.0, rtol=1e-6)
+    assert yy.tolist() == [1, 1, 0]
+    expected = st[:, swap][::-1] if axis == "z" else st[:, swap]
+    assert sst.tolist() == expected.tolist() and mask.item() == 1.0
+    # 軸が分からないシリーズは反転しない
+    ds = VolumeDataset([tmp_path / "a.npz"], y, [st], flip_prob=1.0, lr_axes=[""], swap=swap)
+    assert ds[0][1].tolist() == [1, 0, 1]

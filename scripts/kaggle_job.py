@@ -54,6 +54,7 @@ EXP001 = "configs/exp/exp001_cnn25d_baseline.yaml"
 EXP002 = "configs/exp/exp002_cnn25d_5ep.yaml"
 EXP003 = "configs/exp/exp003_cnn25d_aux_slice.yaml"
 EXP004 = "configs/exp/exp004_cnn25d_aux_posw50.yaml"
+EXP005 = "configs/exp/exp005_cnn25d_flip.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -151,6 +152,31 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess", "localize-slices"],
         with_folds=True,
     ),
+    "series-geometry": Job(
+        commands=[
+            [
+                "python",
+                "-m",
+                "rsna_aneurysm.cli",
+                "series-geometry",
+                "--exp",
+                EXP005,
+                *KAGGLE_PATHS,
+                "--n-jobs",
+                "4",
+            ]
+        ],
+        description="患者の左右がボリュームのどの軸かを調べる（ヘッダー1枚だけ、CPU）",
+        timeout_sec=2 * 3600,
+    ),
+    "train-exp005": Job(
+        commands=_train(EXP005),
+        description="exp005 の学習（exp004 ＋ 左右反転、GPU T4×2）",
+        gpu=True,
+        timeout_sec=2 * 3600,
+        input_jobs=["preprocess", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
 }
 FOLDS_CSV = REPO_ROOT / "data" / "processed" / "folds.csv"
 
@@ -211,12 +237,13 @@ if FOLDS_CSV or VOLUME_INPUT:
             log(f"入力のボリューム: {{h}}（{{len(glob.glob(os.path.join(h, '*.npz')))}} 件）")
         if not hits:
             log("警告: 入力に前処理済みボリュームが見つかりません")
-        loc_hits = sorted(
-            h for d in range(1, 5) for h in glob.glob("/kaggle/input/" + "*/" * d + "localizer_slices.csv")
-        )
-        for h in loc_hits[:1]:
-            os.symlink(h, os.path.join(proc_root, "localizer_slices.csv"))
-            log(f"入力の localizer 対応表: {{h}}")
+        for name in ("localizer_slices.csv", "series_geometry.csv"):
+            found = sorted(
+                h for d in range(1, 5) for h in glob.glob("/kaggle/input/" + "*/" * d + name)
+            )
+            for h in found[:1]:
+                os.symlink(h, os.path.join(proc_root, name))
+                log(f"入力の表: {{h}}")
 versions = subprocess.run(
     [sys.executable, "-c",
      "import sys, torch, timm, pydicom, numpy, sklearn; "

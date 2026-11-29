@@ -1,0 +1,37 @@
+# exp004 からの変更は1つ：左右反転のデータ拡張（学習のときだけ、確率 0.5）。
+# 反転したら Left/Right のラベル（シリーズとスライスの両方）を入れ替える。
+# 患者の左右がボリュームのどの軸か（横 / 縦 / スライス方向）は series_geometry.csv で決める。
+# 向きが読めないシリーズは反転しない。
+#
+# 1. 向きの表（Kaggle の CPU Notebook、ヘッダー1枚だけ読む）:
+#    rsna-aneurysm series-geometry --exp configs/exp/exp005_cnn25d_flip.yaml --paths configs/paths/kaggle.yaml --n-jobs 4
+# 2. 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#    rsna-aneurysm train --exp configs/exp/exp005_cnn25d_flip.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp005_cnn25d_flip
+  description: exp004 ＋ 左右反転（ラベルの左右も入れ替え、確率 0.5）
+
+volume:
+  n_slices: 64
+  image_size: 256
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b0
+    pretrained: true
+    pooling: max
+    epochs: 5
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50
+    flip_prob: 0.5

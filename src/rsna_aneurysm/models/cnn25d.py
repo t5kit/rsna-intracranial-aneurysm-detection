@@ -30,19 +30,43 @@ from torch.utils.data import DataLoader, Dataset
 from rsna_aneurysm.config import Config
 from rsna_aneurysm.dataio.volume import select_indices
 
+FLIP_DIM = {"z": 0, "h": 1, "w": 2}  # (Z, H, W) のどの次元が患者の左右か
+
+
+def lr_swap_index(labels: list[str]) -> np.ndarray:
+    """左右を入れ替えたときのラベルの並び（"Left X" と "Right X" を入れ替える）。"""
+    idx = {label: i for i, label in enumerate(labels)}
+    out = np.arange(len(labels))
+    for label, i in idx.items():
+        for a, b in (("Left ", "Right "), ("Right ", "Left ")):
+            if label.startswith(a) and b + label[len(a) :] in idx:
+                out[i] = idx[b + label[len(a) :]]
+    return out
+
 
 class VolumeDataset(Dataset):
-    """slice_targets を渡すと (vol, y, スライスの正解 (Z, L), マスク) を返す。"""
+    """slice_targets を渡すと (vol, y, スライスの正解 (Z, L), マスク) を返す。
+
+    flip_prob > 0 なら、確率 flip_prob で患者の左右の軸（lr_axes、"w" / "h" / "z"）に沿って反転し、
+    ラベル（シリーズとスライスの両方）の左右を swap の並びで入れ替える。軸が "" のシリーズは反転しない。
+    """
 
     def __init__(
         self,
         paths: list[Path],
         targets: np.ndarray | None,
         slice_targets: list[np.ndarray | None] | None = None,
+        *,
+        flip_prob: float = 0.0,
+        lr_axes: list[str] | None = None,
+        swap: np.ndarray | None = None,
     ):
         self.paths = paths
         self.targets = targets
         self.slice_targets = slice_targets
+        self.flip_prob = flip_prob
+        self.lr_axes = lr_axes
+        self.swap = swap
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -52,15 +76,25 @@ class VolumeDataset(Dataset):
             vol = torch.from_numpy(z["vol"].astype(np.float32) / 255.0)
         if self.targets is None:
             return vol
-        y = torch.from_numpy(self.targets[i].astype(np.float32))
+        y = self.targets[i].astype(np.float32)
+        st, mask = None, 1.0
+        if self.slice_targets is not None:
+            st = self.slice_targets[i]
+            if st is None:  # スライスの正解が分からない（陽性なのに対応が取れなかった）
+                st, mask = np.zeros((vol.shape[0], len(y)), np.float32), 0.0
+        axis = self.lr_axes[i] if self.lr_axes is not None else ""
+        # torch の乱数はワーカーごとに別の種が入るので、numpy ではなく torch で引く
+        if self.flip_prob > 0 and axis in FLIP_DIM and torch.rand(1).item() < self.flip_prob:
+            vol = vol.flip(FLIP_DIM[axis])
+            y = y[self.swap]
+            if st is not None:
+                st = st[:, self.swap]
+                if axis == "z":
+                    st = st[::-1]
+        y = torch.from_numpy(np.ascontiguousarray(y))
         if self.slice_targets is None:
             return vol, y
-        st = self.slice_targets[i]
-        if st is None:  # スライスの正解が分からない（陽性なのに対応が取れなかった）
-            st, mask = np.zeros((vol.shape[0], len(y)), np.float32), 0.0
-        else:
-            mask = 1.0
-        return vol, y, torch.from_numpy(st), torch.tensor(mask)
+        return vol, y, torch.from_numpy(np.ascontiguousarray(st)), torch.tensor(mask)
 
 
 def slice_target(
@@ -154,6 +188,8 @@ class CNN25D:
         aux_slice_weight: float = 0.0,
         aux_radius: float = 1.0,
         aux_pos_weight: float = 1.0,
+        flip_prob: float = 0.0,
+        series_geometry: str | Path | None = None,
         localizer_slices: str | Path | None = None,
         presence_label: str | None = None,
     ):
@@ -173,6 +209,8 @@ class CNN25D:
         self.aux_radius = float(aux_radius)
         # 補助の正解は陽性のマスがごく少ない（64枚×14列のうち数マス）ので、陽性の重みを上げられる
         self.aux_pos_weight = float(aux_pos_weight)
+        self.flip_prob = float(flip_prob)  # 左右反転のデータ拡張（学習のときだけ）
+        self.series_geometry = Path(series_geometry) if series_geometry else None
         self.localizer_slices = Path(localizer_slices) if localizer_slices else None
         self.presence_label = presence_label  # 補助の正解で、部位と同じスライスを陽性にする列
         self.history: list[dict] = []  # エポックごとの学習・検証の記録
@@ -191,6 +229,10 @@ class CNN25D:
         from rsna_aneurysm.preprocess import volume_dir
 
         params = dict(cfg["model"].get("params", {}) or {})
+        if params.get("flip_prob", 0) > 0:
+            from rsna_aneurysm.geometry import series_geometry_path
+
+            params.setdefault("series_geometry", series_geometry_path(cfg))
         if params.get("aux_slice_weight", 0) > 0:
             params.setdefault("localizer_slices", localizer_slices_path(cfg))
             params.setdefault("presence_label", cfg.presence_label)
@@ -242,16 +284,29 @@ class CNN25D:
         )
         return out
 
+    def _lr_axes(self, df: pd.DataFrame) -> list[str]:
+        if self.series_geometry is None or not self.series_geometry.exists():
+            raise FileNotFoundError(
+                f"シリーズの向きの表がありません: {self.series_geometry}\n"
+                "先に `rsna-aneurysm series-geometry --exp ...` を実行してください"
+            )
+        geo = pd.read_csv(self.series_geometry, keep_default_na=False)
+        axis = dict(zip(geo["SeriesInstanceUID"], geo["lr_axis"], strict=True))
+        out = [axis.get(uid, "") for uid in df[self.id_column]]
+        counts = pd.Series(out).replace("", "不明").value_counts().to_dict()
+        print(f"  左右反転の軸（学習データ）: {counts}")
+        return out
+
     def _n_slices(self) -> int:
         first = next(self.volume_dir.glob("*.npz"))
         with np.load(first) as z:
             return int(z["vol"].shape[0])
 
-    def _loader(self, paths, targets, *, shuffle: bool, slice_targets=None) -> DataLoader:
+    def _loader(self, paths, targets, *, shuffle: bool, slice_targets=None, **aug) -> DataLoader:
         g = torch.Generator()
         g.manual_seed(self.seed)
         return DataLoader(
-            VolumeDataset(paths, targets, slice_targets),
+            VolumeDataset(paths, targets, slice_targets, **aug),
             batch_size=self.batch_size,
             shuffle=shuffle,
             num_workers=self.num_workers,
@@ -303,7 +358,15 @@ class CNN25D:
             net = nn.DataParallel(net)
         self.net = net
 
-        loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets)
+        aug = {}
+        if self.flip_prob > 0:
+            all_axes = self._lr_axes(df)
+            aug = dict(
+                flip_prob=self.flip_prob,
+                lr_axes=[a for a, e in zip(all_axes, exists, strict=True) if e],
+                swap=lr_swap_index(labels),
+            )
+        loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets, **aug)
         aux_pw = torch.tensor(self.aux_pos_weight, device=self.device)
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         sched = torch.optim.lr_scheduler.OneCycleLR(
