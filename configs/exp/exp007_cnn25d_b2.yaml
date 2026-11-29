@@ -1,0 +1,34 @@
+# exp006 からの変更は1つ：バックボーン efficientnet_b0 → efficientnet_b2（大きめのモデル）。
+# 画像を 384px にする案は、前処理の出力が約 21GB になり Kaggle の出力上限 20GB を超えるので見送り。
+# 計算は B0 の約 2.5倍。1エポック 15〜17分、8エポックで 2〜2.5時間の見込み。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp007_cnn25d_b2.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp007_cnn25d_b2
+  description: exp006 のバックボーンを efficientnet_b2 にする
+
+volume:
+  n_slices: 64
+  image_size: 256
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50
+    flip_prob: 0.5
