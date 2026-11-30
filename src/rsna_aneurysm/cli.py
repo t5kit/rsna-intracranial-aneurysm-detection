@@ -7,7 +7,7 @@
   rsna-aneurysm series-geometry --exp <yaml>  患者の左右がどの軸かを調べる（Kaggle上で実行）
   rsna-aneurysm train --exp <yaml>        CVで学習・評価し、結果を記録する
   rsna-aneurysm merge-oof --exp <yaml> <oof.csv>...  別々に回した fold の OOF をまとめて CV を出す
-  rsna-aneurysm predict                   推論（未実装）
+  rsna-aneurysm predict --exp <yaml>      DICOM のフォルダから推論して CSV に書き出す
   rsna-aneurysm tags --series-root <dir>  DICOMタグ（IDのみ）をCSVに書き出す（Kaggle上で実行）
   rsna-aneurysm results                   記録済みの実験を一覧表示する
 
@@ -123,8 +123,38 @@ def cmd_merge_oof(args: argparse.Namespace) -> int:
 
 
 def cmd_predict(args: argparse.Namespace) -> int:
-    print("推論は未実装です（src/rsna_aneurysm/predict.py の TODO を参照）")
-    return 1
+    from rsna_aneurysm.dataio.tables import find_data_root, load_train_with_folds
+    from rsna_aneurysm.predict import Predictor, run_predict
+
+    cfg = load_config(args.exp, paths=args.paths)
+    series_root = args.series_root or find_data_root(cfg) / "series"
+    if not series_root.is_dir():
+        print(f"フォルダがありません: {series_root}")
+        return 1
+    ids, truth = None, None
+    if args.fold is not None:  # train の1 fold を擬似テストにする（正解と比べてスコアを出す）
+        df = load_train_with_folds(cfg)
+        truth = df[df["fold"] == args.fold].reset_index(drop=True)
+        ids = truth[cfg.id_column].tolist()
+    if args.limit is not None:
+        if ids is None:
+            ids = sorted(p.name for p in series_root.iterdir() if p.is_dir())
+        ids = ids[: args.limit]
+        truth = truth.iloc[: args.limit] if truth is not None else None
+    out = args.out or cfg.output_root / cfg.experiment_name / (
+        "submission.csv" if args.fold is None else f"predict_fold{args.fold}.csv"
+    )
+    predictor = Predictor.from_config(cfg, args.checkpoints, device=args.device)
+    preds = run_predict(predictor, series_root, ids=ids, out=out, id_column=cfg.id_column)
+    if truth is not None:
+        from rsna_aneurysm.evaluation import per_label_auc, score
+
+        labels = cfg.all_labels
+        s = score(truth[labels], preds[labels], cfg)
+        aucs = per_label_auc(truth[labels], preds[labels], labels)
+        print(f"fold {args.fold}（DICOM から直接推論、{len(ids)} シリーズ）: スコア {s:.5f}")
+        print(f"  {cfg.presence_label}: {aucs[cfg.presence_label]:.4f}")
+    return 0
 
 
 def cmd_tags(args: argparse.Namespace) -> int:
@@ -225,8 +255,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--notes", default="", help="results.jsonl の notes に書く")
     p.set_defaults(func=cmd_merge_oof)
 
-    p = sub.add_parser("predict", help="推論（未実装）")
+    p = sub.add_parser("predict", help="DICOM のフォルダから推論して CSV に書き出す")
     add_paths(p)
+    p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml（学習と同じもの）")
+    p.add_argument(
+        "--series-root",
+        type=Path,
+        default=None,
+        help="シリーズのフォルダが並ぶ場所（既定: コンペのデータの series/）",
+    )
+    p.add_argument(
+        "--checkpoints",
+        nargs="+",
+        default=None,
+        help="重み（ファイル・フォルダ・ワイルドカード）。既定: outputs/<実験名>/fold*.pt",
+    )
+    p.add_argument("--out", type=Path, default=None, help="書き出す CSV")
+    p.add_argument(
+        "--fold",
+        type=int,
+        default=None,
+        help="train のこの fold を推論し、正解と比べてスコアを出す",
+    )
+    p.add_argument("--limit", type=int, default=None, help="先頭の N シリーズだけ（お試し用）")
+    p.add_argument("--device", default="auto", help="auto / cpu / cuda")
     p.set_defaults(func=cmd_predict)
 
     p = sub.add_parser("tags", help="DICOMタグ（IDのみ）をCSVに書き出す")

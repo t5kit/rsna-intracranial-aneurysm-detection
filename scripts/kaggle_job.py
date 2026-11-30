@@ -231,6 +231,27 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    "predict-check-exp007": Job(
+        # train-exp007 の出力（outputs/exp007_cnn25d_b2/fold0.pt）を入力にする。
+        # コンペのデータの下は大きいので find で飛ばす
+        commands=[
+            [
+                "bash",
+                "-c",
+                "python -m rsna_aneurysm.cli predict --exp "
+                + EXP007
+                + " "
+                + " ".join(KAGGLE_PATHS)
+                + " --fold 0 --device cpu --checkpoints $(find /kaggle/input"
+                " -path '*/" + COMPETITION + "' -prune -o -path '*exp007_cnn25d_b2/fold0.pt' -print"
+                " | head -1)",
+            ]
+        ],
+        description="DICOM から直接の推論で fold 0 のスコアが CV と同じか確かめる（exp007 の重み、CPU）",
+        timeout_sec=4 * 3600,
+        input_jobs=["train-exp007"],
+        with_folds=True,
+    ),
 }
 FOLDS_CSV = REPO_ROOT / "data" / "processed" / "folds.csv"
 

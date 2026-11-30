@@ -1,0 +1,136 @@
+"""推論（predict.py）を偽のモデルと偽の DICOM で確かめる（torch なしで動く。実データは使わない）。"""
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+from dicom_fakes import write_series
+
+from rsna_aneurysm import models
+from rsna_aneurysm.cli import main
+from rsna_aneurysm.config import load_config
+from rsna_aneurysm.predict import Predictor, find_checkpoints, kaggle_predict_fn, run_predict
+
+
+class FakeModel:
+    """ボリュームの平均の明るさ × scale を全ラベルの確率として返す。受け取った形を記録する。"""
+
+    def __init__(self, labels, scale=1.0, prior=0.1):
+        self.labels = list(labels)
+        self.scale = scale
+        self.prior = np.full(len(labels), prior)
+        self.shapes = []
+
+    def predict_volumes(self, vols):
+        self.shapes.append(vols.shape)
+        v = vols.reshape(len(vols), -1).mean(axis=1) / 255.0 * self.scale
+        return np.repeat(v[:, None], len(self.labels), axis=1)
+
+    @classmethod
+    def load(cls, path, *, device="auto"):
+        return cls(yaml.safe_load(open(path))["labels"])
+
+
+def test_find_checkpoints(tmp_path, synthetic_data):
+    cfg = load_config()
+    d = tmp_path / "w"
+    d.mkdir()
+    for k in (1, 0):
+        (d / f"fold{k}.pt").write_bytes(b"")
+    (d / "other.pt").write_bytes(b"")
+    assert [p.name for p in find_checkpoints(cfg, [d])] == ["fold0.pt", "fold1.pt"]
+    assert [p.name for p in find_checkpoints(cfg, [str(d / "*.pt")])] == [
+        "fold0.pt",
+        "fold1.pt",
+        "other.pt",
+    ]
+    assert find_checkpoints(cfg, [d / "other.pt"]) == [d / "other.pt"]
+    with pytest.raises(FileNotFoundError, match="重み"):
+        find_checkpoints(cfg)  # outputs/<実験名>/ に何も無い
+
+
+def test_predictor_averages_models_and_falls_back_to_prior(tmp_path, labels):
+    write_series(tmp_path / "ok", n=6, shape=(16, 20))
+    (tmp_path / "empty").mkdir()
+    a, b = FakeModel(labels, 1.0, prior=0.1), FakeModel(labels, 3.0, prior=0.3)
+    pred = Predictor([a, b], n_slices=4, image_size=8)
+
+    s = pred.predict_series(tmp_path / "ok")
+    assert list(s.index) == labels
+    assert a.shapes == [(1, 4, 8, 8)]  # 設定のスライス数・大きさで前処理してから渡す
+    assert s.iloc[0] > 0 and np.allclose(s.to_numpy(), s.iloc[0])
+    vol = np.full((4, 8, 8), 51, np.uint8)  # 明るさ 0.2
+    np.testing.assert_allclose(pred.predict_volume(vol), 0.2 * (1 + 3) / 2)  # 2つの平均
+
+    probs, err = pred.predict_series_status(tmp_path / "empty")
+    assert "ValueError" in err
+    np.testing.assert_allclose(probs, 0.2)  # 読めなければ陽性率（モデルの平均）
+
+
+def test_predictor_rejects_mismatched_labels(labels):
+    with pytest.raises(ValueError, match="ラベル"):
+        Predictor([FakeModel(labels), FakeModel(labels[::-1])], n_slices=4, image_size=8)
+
+
+def test_run_predict_writes_csv(tmp_path, labels):
+    root = tmp_path / "series"
+    for uid in ("b.2", "a.1"):
+        write_series(root / uid, n=5)
+    (root / "c.3").mkdir()  # 壊れたシリーズ
+    pred = Predictor([FakeModel(labels)], n_slices=4, image_size=8)
+    out = tmp_path / "sub.csv"
+    df = run_predict(pred, root, out=out)
+    saved = pd.read_csv(out)
+    assert saved["SeriesInstanceUID"].tolist() == ["a.1", "b.2", "c.3"]
+    assert list(saved.columns) == ["SeriesInstanceUID", *labels]
+    np.testing.assert_allclose(saved[labels].to_numpy(), df[labels].to_numpy())
+    np.testing.assert_allclose(saved.loc[2, labels].to_numpy(dtype=float), 0.1)
+
+    only = run_predict(pred, root, ids=["b.2"])
+    assert only["SeriesInstanceUID"].tolist() == ["b.2"]
+
+
+def test_kaggle_predict_fn_returns_one_row_and_cleans_shared(tmp_path, labels):
+    write_series(tmp_path / "s", n=5)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "x.dcm").write_bytes(b"")
+    fn = kaggle_predict_fn(
+        Predictor([FakeModel(labels)], n_slices=4, image_size=8), shared_dir=shared
+    )
+    out = fn(str(tmp_path / "s"))
+    assert out.shape == (1, len(labels)) and list(out.columns) == labels
+    assert not shared.exists()
+
+
+def test_cli_predict_fold_scores_against_truth(synthetic_data, labels, monkeypatch, capsys):
+    """--fold で train の1 fold を DICOM から推論し、正解と比べたスコアを出す。"""
+    monkeypatch.setitem(models.MODELS, "fake", FakeModel)
+    exp = synthetic_data / "exp.yaml"
+    exp.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "t_pred"},
+                "volume": {"n_slices": 4, "image_size": 8},
+                "model": {"type": "fake"},
+            }
+        )
+    )
+    ckpt = synthetic_data / "w" / "fold0.pt"
+    ckpt.parent.mkdir()
+    ckpt.write_text(yaml.safe_dump({"labels": labels}))
+    assert main(["split"]) == 0
+    folds = pd.read_csv(synthetic_data / "processed" / "folds.csv")
+    uids = folds.loc[folds["fold"] == 0, "SeriesInstanceUID"].tolist()
+    root = synthetic_data / "series"
+    for i, uid in enumerate(uids[:-2]):  # 2件は DICOM が無い（陽性率で埋まる）
+        write_series(root / uid, n=4, shape=(8, 8), seed=i)
+
+    args = ["predict", "--exp", str(exp), "--series-root", str(root), "--checkpoints", str(ckpt)]
+    assert main([*args, "--fold", "0"]) == 0
+    assert "スコア" in capsys.readouterr().out
+    out = pd.read_csv(synthetic_data / "outputs" / "t_pred" / "predict_fold0.csv")
+    assert out["SeriesInstanceUID"].tolist() == uids
+
+    assert main([*args, "--limit", "3", "--out", str(synthetic_data / "sub.csv")]) == 0
+    assert len(pd.read_csv(synthetic_data / "sub.csv")) == 3

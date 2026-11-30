@@ -1,21 +1,171 @@
-"""推論（Kaggle提出用）。
+"""推論：DICOM のフォルダ（1シリーズ）から 14ラベルの確率を出す。
 
-TODO:
-  - このコンペはコード提出型で、テストデータは Kaggle の評価用APIからシリーズ単位で渡される。
-    API の形式（入力: シリーズのDICOMフォルダ、出力: 14ラベルの確率）を確認して実装する
-  - 学習済みの重みは Kaggle Dataset / Kaggle Models として渡す（インターネットなしで動くこと）
-  - ローカルでは、train の一部を擬似テストとして同じ関数で推論できるようにしておく
+流れ（学習と同じ前処理を、その場で1シリーズずつ行う）:
+  DICOM フォルダ → load_volume（前処理と同じ関数）→ 各 fold のモデルで予測 → 平均
+
+使い方:
+  # 学習の出力（outputs/<実験名>/fold*.pt）を使って、フォルダの中の全シリーズを推論する
+  rsna-aneurysm predict --exp configs/exp/exp007_cnn25d_b2.yaml --series-root <dir> --out submission.csv
+  # train の fold 0 を擬似テストにして、DICOM から直接の推論で CV と同じスコアが出るか確かめる
+  rsna-aneurysm predict --exp ... --fold 0 --checkpoints outputs/exp007_cnn25d_b2/fold0.pt
+
+Kaggle の提出（コード提出型）では、評価用 API がシリーズのフォルダを1つずつ渡してくる。
+kaggle_predict_fn() で作った関数を API のサーバーに渡す（重みは Kaggle の入力として渡し、インターネットなしで動く）。
+
+このモジュール自体は torch を import しない（モデルの読み込みは model.type のクラスの load に任せる）。
 """
 
 from __future__ import annotations
 
+import shutil
+import time
+from glob import glob
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from rsna_aneurysm.config import Config
+from rsna_aneurysm.dataio.volume import load_volume
+from rsna_aneurysm.preprocess import volume_params
+
+CHECKPOINT_PATTERN = "fold*.pt"
 
 
-def predict_series(series_dir: Path, cfg: Config) -> pd.Series:
-    """1シリーズ分の DICOM フォルダから、14ラベルの確率を返す。"""
-    raise NotImplementedError("推論は未実装です（モジュールの TODO を参照）")
+def find_checkpoints(cfg: Config, checkpoints: list[str | Path] | None = None) -> list[Path]:
+    """重みファイルの一覧。指定が無ければ outputs/<実験名>/fold*.pt。
+
+    指定はファイル・フォルダ（中の fold*.pt）・ワイルドカード（*）のどれでもよい。
+    """
+    if not checkpoints:
+        checkpoints = [cfg.output_root / cfg.experiment_name]
+    found: list[Path] = []
+    for c in checkpoints:
+        c = str(c)
+        if any(ch in c for ch in "*?["):
+            found += [Path(p) for p in sorted(glob(c))]
+        elif Path(c).is_dir():
+            found += sorted(Path(c).glob(CHECKPOINT_PATTERN))
+        elif Path(c).is_file():
+            found.append(Path(c))
+    if not found:
+        raise FileNotFoundError(f"重みファイルが見つかりません: {[str(c) for c in checkpoints]}")
+    return found
+
+
+def load_models(cfg: Config, paths: list[Path], *, device: str = "auto") -> list:
+    """model.type のクラスの load で重みを読み込む。"""
+    from rsna_aneurysm.models import MODELS, _resolve
+
+    model_type = cfg["model"]["type"]
+    cls = _resolve(MODELS[model_type])
+    if not hasattr(cls, "load"):
+        raise ValueError(
+            f"モデル {model_type} は DICOM からの推論に対応していません（load が無い）"
+        )
+    return [cls.load(p, device=device) for p in paths]
+
+
+class Predictor:
+    """複数のモデル（fold ごと）の平均で予測する。
+
+    models は labels・prior（学習データの陽性率）・predict_volumes(vols) -> (B, L) を持つもの。
+    """
+
+    def __init__(self, models: list, *, n_slices: int, image_size: int):
+        if not models:
+            raise ValueError("モデルが1つもありません")
+        self.labels = list(models[0].labels)
+        for m in models[1:]:
+            if list(m.labels) != self.labels:
+                raise ValueError("モデルごとにラベルの並びが違います")
+        self.models = models
+        self.n_slices = n_slices
+        self.image_size = image_size
+        # 読み込みに失敗したシリーズに返す値
+        self.prior = np.mean([np.asarray(m.prior, dtype=np.float64) for m in models], axis=0)
+
+    @classmethod
+    def from_config(
+        cls, cfg: Config, checkpoints: list[str | Path] | None = None, *, device: str = "auto"
+    ) -> Predictor:
+        paths = find_checkpoints(cfg, checkpoints)
+        print(f"重み {len(paths)} 個: {[str(p) for p in paths]}", flush=True)
+        n_slices, image_size = volume_params(cfg)
+        return cls(load_models(cfg, paths, device=device), n_slices=n_slices, image_size=image_size)
+
+    def predict_volume(self, vol: np.ndarray) -> np.ndarray:
+        """前処理済みの uint8 ボリューム (Z, H, W) 1つの確率 (L,)。"""
+        return np.mean([m.predict_volumes(vol[None])[0] for m in self.models], axis=0)
+
+    def predict_series_status(self, series_dir: Path) -> tuple[np.ndarray, str]:
+        """(確率, エラー内容)。読めなかったら学習データの陽性率を返し、エラー内容を添える。"""
+        try:
+            vol, _ = load_volume(
+                Path(series_dir), n_slices=self.n_slices, image_size=self.image_size
+            )
+        except Exception as e:  # 1シリーズの失敗で全体を止めない（提出が失敗しないように）
+            return self.prior.copy(), f"{type(e).__name__}: {e}"[:300]
+        return self.predict_volume(vol), ""
+
+    def predict_series(self, series_dir: Path) -> pd.Series:
+        """1シリーズ分の DICOM フォルダから、ラベルごとの確率を返す。"""
+        probs, _ = self.predict_series_status(series_dir)
+        return pd.Series(probs, index=self.labels)
+
+
+def run_predict(
+    predictor: Predictor,
+    series_root: Path,
+    *,
+    ids: list[str] | None = None,
+    out: Path | None = None,
+    id_column: str = "SeriesInstanceUID",
+) -> pd.DataFrame:
+    """series_root/<id>/ を順に推論する。ids が無ければ series_root の下の全フォルダ。
+
+    戻り値は id 列＋ラベルの列。読めなかったシリーズは陽性率で埋め、件数を表示する。
+    """
+    series_root = Path(series_root)
+    if ids is None:
+        ids = sorted(p.name for p in series_root.iterdir() if p.is_dir())
+    rows, errors = [], []
+    start = time.monotonic()
+    for i, uid in enumerate(ids, 1):
+        probs, err = predictor.predict_series_status(series_root / uid)
+        rows.append(probs)
+        if err:
+            errors.append((uid, err))
+        if i % 50 == 0 or i == len(ids):
+            sec = time.monotonic() - start
+            print(f"  {i}/{len(ids)} シリーズ（{sec:.0f}秒、1件 {sec / i:.2f}秒）", flush=True)
+    preds = pd.DataFrame(np.asarray(rows).reshape(len(ids), -1), columns=predictor.labels)
+    preds.insert(0, id_column, ids)
+    if errors:
+        print(f"読めなかったシリーズ {len(errors)} 件（陽性率で埋めた）:")
+        for uid, err in errors[:10]:
+            print(f"  {uid}: {err}")
+    if out is not None:
+        out = Path(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        preds.to_csv(out, index=False)
+        print(f"書き出しました: {out}（{len(preds)} 行）")
+    return preds
+
+
+def kaggle_predict_fn(predictor: Predictor, *, shared_dir: str | Path | None = "/kaggle/shared"):
+    """Kaggle の評価用 API に渡す関数を作る。
+
+    API はシリーズのフォルダのパスを1つずつ渡し、ラベルの列だけの1行の表を受け取る。
+    shared_dir は API が1シリーズごとに使う作業フォルダで、毎回消す（公式のデモと同じ）。
+    """
+
+    def predict(series_path: str) -> pd.DataFrame:
+        try:
+            probs = predictor.predict_series(Path(series_path))
+        finally:
+            if shared_dir is not None:
+                shutil.rmtree(shared_dir, ignore_errors=True)
+        return pd.DataFrame([probs.to_numpy()], columns=predictor.labels)
+
+    return predict

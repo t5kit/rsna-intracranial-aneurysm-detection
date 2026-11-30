@@ -79,6 +79,27 @@ def test_split_preprocessed_train_end_to_end(synthetic_data, labels):
     ckpt = torch.load(out_dir / "fold0.pt", weights_only=False)
     assert ckpt["labels"] == labels and ckpt["backbone"] == "resnet18"
 
+    # 読み込み直した重みで、npz から OOF と同じ予測が出る（推論の土台）
+    from rsna_aneurysm.models.cnn25d import CNN25D
+
+    model = CNN25D.load(out_dir / "fold0.pt", device="cpu")
+    assert model.labels == labels
+    uids = oof["SeriesInstanceUID"].iloc[:5].tolist()
+    vols = np.stack([np.load(vol_dir / f"{u}.npz")["vol"] for u in uids])
+    np.testing.assert_allclose(model.predict_volumes(vols), oof[labels].iloc[:5], atol=1e-5)
+
+    # DICOM のフォルダから直接推論できる（CLI）
+    from dicom_fakes import write_series
+
+    root = synthetic_data / "series"
+    for i, u in enumerate(uids[:2]):
+        write_series(root / u, n=6, shape=(40, 36), seed=i)
+    sub = synthetic_data / "sub.csv"
+    assert main(["predict", "--exp", str(exp), "--series-root", str(root), "--out", str(sub)]) == 0
+    pred = pd.read_csv(sub)
+    assert sorted(pred["SeriesInstanceUID"]) == sorted(uids[:2])
+    assert pred[labels].between(0, 1).all().all()
+
 
 def test_missing_volumes_raise_clear_error(synthetic_data):
     exp = synthetic_data / "exp.yaml"

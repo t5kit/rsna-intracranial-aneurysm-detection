@@ -460,10 +460,56 @@ class CNN25D:
                 [p for p, e in zip(paths, exists, strict=True) if e], None, shuffle=False
             )
             for x in loader:
-                with self._amp():
-                    out.append(torch.sigmoid(self.net(x.to(self.device)).float()).cpu().numpy())
+                out.append(self._predict_batch(x))
             preds[exists] = np.concatenate(out)
         return pd.DataFrame(preds, index=df.index, columns=self.labels)
+
+    def _predict_batch(self, x: torch.Tensor) -> np.ndarray:
+        with self._amp():
+            return torch.sigmoid(self.net(x.to(self.device)).float()).cpu().numpy()
+
+    @torch.no_grad()
+    def predict_volumes(self, vols: np.ndarray) -> np.ndarray:
+        """前処理と同じ形の uint8 ボリューム (B, Z, H, W) から確率 (B, L) を返す（DICOM から直接の推論用）。"""
+        if self.net is None:
+            raise RuntimeError("先に fit するか load してください")
+        vols = np.asarray(vols)
+        if vols.ndim != 4:
+            raise ValueError(f"(B, Z, H, W) の配列が必要です: {vols.shape}")
+        self.net.eval()
+        x = torch.from_numpy(vols.astype(np.float32) / 255.0)  # VolumeDataset と同じ変換
+        return np.concatenate(
+            [
+                self._predict_batch(x[i : i + self.batch_size])
+                for i in range(0, len(x), self.batch_size)
+            ]
+        )
+
+    @classmethod
+    def load(cls, path: str | Path, *, device: str = "auto", batch_size: int = 4) -> CNN25D:
+        """save した重みを読み込む（推論用。事前学習の重みはダウンロードしない）。"""
+        ckpt = torch.load(Path(path), map_location="cpu", weights_only=False)
+        model = cls(
+            volume_dir=Path(path).parent,
+            backbone=ckpt["backbone"],
+            pretrained=False,
+            pooling=ckpt["pooling"],
+            batch_size=batch_size,
+            device=device,
+        )
+        model.labels = list(ckpt["labels"])
+        model.prior = np.asarray(ckpt["prior"], dtype=np.float32)
+        model.history = list(ckpt.get("history", []))
+        net = Net25D(
+            model.backbone,
+            len(model.labels),
+            pretrained=False,
+            pooling=model.pooling,
+            aux=bool(ckpt.get("aux", False)),
+        )
+        net.load_state_dict(ckpt["state_dict"])
+        model.net = net.to(model.device).eval()
+        return model
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
