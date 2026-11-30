@@ -98,7 +98,7 @@ def test_split_preprocessed_train_end_to_end(synthetic_data, labels):
     assert main(["predict", "--exp", str(exp), "--series-root", str(root), "--out", str(sub)]) == 0
     pred = pd.read_csv(sub)
     assert sorted(pred["SeriesInstanceUID"]) == sorted(uids[:2])
-    assert pred[labels].between(0, 1).all().all()
+    assert ((pred[labels] >= 0) & (pred[labels] <= 1)).all().all()
 
 
 def test_missing_volumes_raise_clear_error(synthetic_data):
