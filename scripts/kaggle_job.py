@@ -31,6 +31,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JOBS_ROOT = REPO_ROOT / "kaggle_jobs"
 PAYLOAD_PATHS = ["src", "configs", "tests", "pyproject.toml", "scripts/diag_memory.py"]
@@ -47,6 +49,8 @@ class Job:
     timeout_sec: int = 3600
     input_jobs: list[str] = field(default_factory=list)  # 前のジョブの出力（npz など）を入力にする
     with_folds: bool = False  # 手元の folds.csv を埋め込む（非公開 Notebook にだけ送る）
+    # 提出用ノートブック：この実験の重み（input_jobs の出力の fold*.pt）で評価用 API のサーバーを立てる
+    submit_exp: str | None = None
 
 
 KAGGLE_PATHS = ["--paths", "configs/paths/kaggle.yaml"]
@@ -252,6 +256,23 @@ JOBS: dict[str, Job] = {
         input_jobs=["train-exp007"],
         with_folds=True,
     ),
+    "submit-exp007-check": Job(
+        commands=[],
+        description="提出用ノートブックの確認（exp007 の重み、インターネットなし、CPU、評価用 API で数シリーズ）",
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=["train-exp007"],
+        submit_exp=EXP007,
+    ),
+    "submit-exp007": Job(
+        commands=[],
+        description="提出用ノートブック（exp007 の重み、インターネットなし、GPU T4）。提出は人間の許可を取ってから",
+        gpu=True,
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=["train-exp007"],
+        submit_exp=EXP007,
+    ),
 }
 FOLDS_CSV = REPO_ROOT / "data" / "processed" / "folds.csv"
 
@@ -354,6 +375,72 @@ with open("/kaggle/working/job_summary.json", "w") as f:
 log(f"ジョブ全体: {{summary['status']}}")
 '''
 
+SUBMIT_TEMPLATE = '''\
+"""rsna-aneurysm の提出用ノートブック「{job}」（scripts/kaggle_job.py が自動生成。手で編集しない）
+
+インターネットなしで動く（torch・timm・pydicom は Kaggle に入っているものを使う）。
+重みは入力（学習ジョブの出力）の fold*.pt。評価用 API（kaggle_evaluation）にシリーズを1つずつ渡されて推論する。
+"""
+import base64, glob, io, os, sys, tarfile
+
+PAYLOAD = "{payload}"
+EXP = "{exp}"
+CKPT_NAME = "{ckpt_dir}"
+N_LOCAL = {n_local}
+WORK = "/tmp/repo"
+
+with tarfile.open(fileobj=io.BytesIO(base64.b64decode(PAYLOAD)), mode="r:gz") as tar:
+    tar.extractall(WORK, filter="data")
+sys.path.insert(0, os.path.join(WORK, "src"))
+
+
+def find(pattern, max_depth=5):
+    """/kaggle/input の下を浅い順に探す（コンペのデータの下は大きいので深く潜らない）。"""
+    for d in range(1, max_depth + 1):
+        hits = sorted(glob.glob("/kaggle/input/" + "*/" * d + pattern))
+        if hits:
+            return hits
+    return []
+
+
+comp_dir = os.path.dirname(find("kaggle_evaluation/rsna_inference_server.py", 3)[0].rsplit("/", 1)[0])
+sys.path.insert(0, comp_dir)
+import kaggle_evaluation.rsna_inference_server  # noqa: E402
+
+from rsna_aneurysm.config import load_config  # noqa: E402
+from rsna_aneurysm.predict import Predictor, kaggle_predict_fn  # noqa: E402
+
+cfg = load_config(os.path.join(WORK, EXP), paths=os.path.join(WORK, "configs/paths/kaggle.yaml"))
+
+
+def make_predictor():
+    # 学習ジョブの出力 outputs/<実験名>/fold*.pt を探す（コンペのデータの下は大きいので入らない）
+    ckpts = []
+    for root, dirs, files in os.walk("/kaggle/input"):
+        dirs[:] = sorted(d for d in dirs if os.path.join(root, d) != comp_dir)
+        if os.path.basename(root) == CKPT_NAME:
+            ckpts += [os.path.join(root, f) for f in sorted(files) if f.startswith("fold") and f.endswith(".pt")]
+    return Predictor.from_config(cfg, ckpts)
+
+
+server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(kaggle_predict_fn(make_predictor))
+
+if os.getenv("KAGGLE_IS_COMPETITION_RERUN"):
+    server.serve()
+else:
+    # 確認用：train の先頭 N_LOCAL シリーズを、本番と同じ API の流れで推論する（スコアは見ない。動作確認だけ）
+    import pandas as pd
+
+    train = pd.read_csv(os.path.join(comp_dir, "train.csv"))
+    test_csv = "/tmp/local_test.csv"
+    train[["SeriesInstanceUID"]].head(N_LOCAL).to_csv(test_csv, index=False)
+    os.chdir("/kaggle/working")
+    server.run_local_gateway((test_csv, os.path.join(comp_dir, "series")))
+    sub = pd.read_parquet("/kaggle/working/submission.parquet")
+    print("submission.parquet:", sub.shape, list(sub.columns))
+    print(sub.drop(columns="SeriesInstanceUID").describe().loc[["min", "max"]].round(3).to_string())
+'''
+
 
 def kaggle(*args: str, check: bool = True) -> str:
     cmd = [sys.executable, "-m", "kaggle", *args]
@@ -402,13 +489,21 @@ def build(job_name: str) -> Path:
         if not FOLDS_CSV.exists():
             raise SystemExit(f"folds.csv がありません: {FOLDS_CSV}（先に `rsna-aneurysm split`）")
         folds = base64.b64encode(FOLDS_CSV.read_bytes()).decode()
-    runner = RUNNER_TEMPLATE.format(
-        job=job_name,
-        payload=payload,
-        commands=json.dumps(job.commands),
-        folds=folds,
-        volume_input=bool(job.input_jobs),
-    )
+    if job.submit_exp:
+        exp_name = yaml.safe_load((REPO_ROOT / job.submit_exp).read_text(encoding="utf-8"))[
+            "experiment"
+        ]["name"]
+        runner = SUBMIT_TEMPLATE.format(
+            job=job_name, payload=payload, exp=job.submit_exp, ckpt_dir=exp_name, n_local=5
+        )
+    else:
+        runner = RUNNER_TEMPLATE.format(
+            job=job_name,
+            payload=payload,
+            commands=json.dumps(job.commands),
+            folds=folds,
+            volume_input=bool(job.input_jobs),
+        )
     (job_dir / "run.py").write_text(runner, encoding="utf-8")
     user = username()
     commit = subprocess.run(

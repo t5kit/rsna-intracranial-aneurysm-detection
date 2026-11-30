@@ -134,3 +134,18 @@ def test_cli_predict_fold_scores_against_truth(synthetic_data, labels, monkeypat
 
     assert main([*args, "--limit", "3", "--out", str(synthetic_data / "sub.csv")]) == 0
     assert len(pd.read_csv(synthetic_data / "sub.csv")) == 3
+
+
+def test_kaggle_predict_fn_builds_predictor_lazily_once(tmp_path, labels):
+    write_series(tmp_path / "s", n=5)
+    calls = []
+
+    def factory():
+        calls.append(1)
+        return Predictor([FakeModel(labels)], n_slices=4, image_size=8)
+
+    fn = kaggle_predict_fn(factory, shared_dir=None)
+    assert calls == []  # 作っただけでは読み込まない（起動時間の制限のため）
+    fn(str(tmp_path / "s"))
+    fn(str(tmp_path / "s"))
+    assert calls == [1]

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import shutil
 import time
+from collections.abc import Callable
 from glob import glob
 from pathlib import Path
 
@@ -153,19 +154,34 @@ def run_predict(
     return preds
 
 
-def kaggle_predict_fn(predictor: Predictor, *, shared_dir: str | Path | None = "/kaggle/shared"):
-    """Kaggle の評価用 API に渡す関数を作る。
+def kaggle_predict_fn(
+    predictor: Predictor | Callable[[], Predictor],
+    *,
+    shared_dir: str | Path | None = "/kaggle/shared",
+):
+    """Kaggle の評価用 API（kaggle_evaluation.rsna_inference_server）に渡す関数を作る。
 
-    API はシリーズのフォルダのパスを1つずつ渡し、ラベルの列だけの1行の表を受け取る。
-    shared_dir は API が1シリーズごとに使う作業フォルダで、毎回消す（公式のデモと同じ）。
+    API（rsna_gateway.py）はシリーズのフォルダのパスを1つずつ渡し、ラベル名の列の1行の表を受け取る
+    （列は名前で扱われ、SeriesInstanceUID の列は API が付ける）。1シリーズの制限は 30分。
+    shared_dir は API がシリーズのファイルを置く作業フォルダで、毎回消す（公式のデモと同じ）。
+
+    サーバーの起動前に時間のかかる処理をすると起動時間の制限にかかるので、predictor の代わりに
+    Predictor を作る関数を渡すと、最初のシリーズが来たときに1回だけ作る（重みの読み込みを遅らせる）。
     """
+    state: dict[str, Predictor] = {}
+
+    def get() -> Predictor:
+        if "p" not in state:
+            state["p"] = predictor if isinstance(predictor, Predictor) else predictor()
+        return state["p"]
 
     def predict(series_path: str) -> pd.DataFrame:
         try:
-            probs = predictor.predict_series(Path(series_path))
+            p = get()
+            probs = p.predict_series(Path(series_path))
         finally:
             if shared_dir is not None:
                 shutil.rmtree(shared_dir, ignore_errors=True)
-        return pd.DataFrame([probs.to_numpy()], columns=predictor.labels)
+        return pd.DataFrame([probs.to_numpy()], columns=p.labels)
 
     return predict
