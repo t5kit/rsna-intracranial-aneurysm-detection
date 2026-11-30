@@ -154,6 +154,7 @@
   - API の仕様（コンペのデータの kaggle_evaluation/rsna_gateway.py）：predict(シリーズのフォルダのパス) → ラベル名の列の1行の表。1シリーズ 30分まで。
     起動時間の制限があるので、重みは最初のシリーズが来たときに読み込む
   - torch・timm・pydicom 3 は Kaggle に入っているので、追加のパッケージは不要
+  - GPU 版（submit-exp007、バージョン 1）も同じ確認が通った（GPU の順番待ち 87分、実行 1分）。提出は未（2026-11-30）
   - fold：0.6345 / 0.6570 / 0.6527 / 0.6614 / 0.6318
   - Aneurysm Present 0.664。部位は 0.535（Other Posterior Circulation）〜 0.705（Right PComm）
   - 画像なしの下限の目安。パイプライン（読み込み → CV → 評価 → 記録）が端から端まで動くことを確認
