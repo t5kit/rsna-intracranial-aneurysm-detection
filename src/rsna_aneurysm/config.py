@@ -3,6 +3,9 @@
 base.yaml（コンペ共通）→ paths/*.yaml（実行場所）→ exp/*.yaml（実験）の順に重ね、
 最後に環境変数で上書きする。
 
+設定ファイルは、今いるフォルダ → 同梱（pip install した場合）→ リポジトリの configs/ の順に探す。
+--exp には短い名前も使える（例: exp007 → configs/exp/exp007_cnn25d_b2.yaml）。
+
   RSNA_DATA_ROOT       paths.data_root を上書き
   RSNA_PROCESSED_ROOT  paths.processed_root を上書き
   RSNA_OUTPUT_ROOT     paths.output_root を上書き
@@ -21,6 +24,11 @@ import yaml
 DEFAULT_BASE = Path("configs/base.yaml")
 DEFAULT_PATHS = Path("configs/paths/local.yaml")
 
+# 設定の置き場所の候補。pip install した wheel にはパッケージの中に configs/ を同梱している
+# （pyproject.toml の force-include）。リポジトリから使うときはリポジトリ直下の configs/。
+PACKAGE_CONFIGS = Path(__file__).resolve().parent / "configs"
+REPO_CONFIGS = Path(__file__).resolve().parents[2] / "configs"
+
 ENV_OVERRIDES = {
     "RSNA_DATA_ROOT": "data_root",
     "RSNA_PROCESSED_ROOT": "processed_root",
@@ -37,6 +45,40 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
         else:
             out[key] = copy.deepcopy(value)
     return out
+
+
+def config_roots() -> list[Path]:
+    """同梱・リポジトリの configs/ のうち、存在するもの（先にあるものを優先）。"""
+    return [r for r in (PACKAGE_CONFIGS, REPO_CONFIGS) if r.is_dir()]
+
+
+def resolve_config(path: str | Path, kind: str | None = None) -> Path:
+    """設定ファイルの場所を決める。
+
+    1. そのままのパス（今いるフォルダからの相対パスか、絶対パス）にあればそれ
+    2. "configs/..." の形なら、同梱・リポジトリの configs/ の下
+    3. kind（"exp" / "paths"）を渡したときは短い名前でもよい：
+       "exp007" → configs/exp/exp007*.yaml（1つに決まること）、"kaggle" → configs/paths/kaggle.yaml
+    """
+    p = Path(path)
+    if p.exists():
+        return p
+    rel = Path(*p.parts[1:]) if p.parts and p.parts[0] == "configs" else p
+    for root in config_roots():
+        if (root / rel).is_file():
+            return root / rel
+    if kind and len(p.parts) == 1:
+        stem = p.name.removesuffix(".yaml")
+        for root in config_roots():
+            hits = sorted((root / kind).glob(f"{stem}*.yaml"))
+            exact = [h for h in hits if h.stem == stem]
+            if exact or len(hits) == 1:
+                return (exact or hits)[0]
+            if len(hits) > 1:
+                names = [h.stem for h in hits]
+                raise FileNotFoundError(f"設定 {path} が1つに決まりません（候補: {names}）")
+    known = sorted(h.stem for r in config_roots() for h in (r / (kind or "exp")).glob("*.yaml"))
+    raise FileNotFoundError(f"設定ファイルが見つかりません: {path}（同梱の候補: {known}）")
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -105,10 +147,10 @@ def load_config(
     env: dict[str, str] | None = None,
 ) -> Config:
     env = os.environ if env is None else env
-    raw = _read_yaml(Path(base) if base else DEFAULT_BASE)
-    raw = deep_merge(raw, _read_yaml(Path(paths) if paths else DEFAULT_PATHS))
+    raw = _read_yaml(resolve_config(base or DEFAULT_BASE))
+    raw = deep_merge(raw, _read_yaml(resolve_config(paths or DEFAULT_PATHS, "paths")))
     if exp:
-        raw = deep_merge(raw, _read_yaml(Path(exp)))
+        raw = deep_merge(raw, _read_yaml(resolve_config(exp, "exp")))
     raw.setdefault("paths", {})
     for env_key, path_key in ENV_OVERRIDES.items():
         if env.get(env_key):

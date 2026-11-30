@@ -1,38 +1,98 @@
 # rsna-aneurysm
 
 [RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection)（Kaggle 2025）の解法です。
-前処理・学習・推論を、`pip install` したあとコマンド1つで実行できることを目指しています。
+前処理・学習・推論を、`pip install` したあと、それぞれコマンド1つで実行できます。
 
-> 開発中です。現在はメタデータのみのベースラインで、パイプラインを端から端まで通した段階です。
+> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2）で、fold 0 のスコアは 0.744 です（詳しくは「結果」を参照）。
 
 ## タスクと評価
 
-- 脳のCTA / MRA / MRI のシリーズごとに、動脈瘤の有無と13部位それぞれの有無を予測します
-- 評価：14ラベルのAUCの加重平均（有無に13、各部位に1）＝ 0.5 ×（有無のAUC ＋ 13部位のAUC平均）
+- 脳の CTA / MRA / MRI のシリーズごとに、動脈瘤があるかどうかと、13部位それぞれにあるかどうかを予測します
+- 評価：14ラベルの AUC の加重平均（「動脈瘤がある」に重み 13、各部位に重み 1）
 
-## セットアップ
+## インストール
+
+```bash
+pip install "rsna-aneurysm[train] @ git+https://github.com/<owner>/rsna-intracranial-aneurysm-detection"
+```
+
+- `[train]` を付けると、画像モデルに必要な torch と timm も入ります。メタデータだけのベースラインなら不要です
+- 設定（ラベル・評価・実験ごとの設定）はパッケージに同梱しています。`--exp exp007` のように短い名前で指定できます
+
+開発する場合は、リポジトリを clone して [uv](https://docs.astral.sh/uv/) を使います。
 
 ```bash
 git clone <this repo> && cd rsna-intracranial-aneurysm-detection
-uv sync
+uv sync --extra train
 uv run pytest
 ```
 
-データの取得（データはこのリポジトリに含まれません）:
-1. Kaggleのコンペページで参加し、ルールに同意する
-2. Kaggleの Settings → API でトークンを作り、`~/.kaggle/kaggle.json` に置く
-3. `uv run rsna-aneurysm download`（CSVのみ）。画像を含む全データは `--all`（非常に大きい）
+## データ
+
+データはこのリポジトリに含まれません。
+
+1. Kaggle のコンペページで参加し、ルールに同意する
+2. Kaggle の Settings → API でトークンを作る（`kaggle auth login` か `~/.kaggle/kaggle.json`）
+3. `rsna-aneurysm download` で CSV を取得する。画像を含む全データは `--all` で取得できます（非常に大きい）
+
+データの場所は、既定では今いるフォルダの `data/raw/` です。
+ほかの場所にあるときは、環境変数 `RSNA_DATA_ROOT` で指定します。
+前処理の結果を置く場所は `RSNA_PROCESSED_ROOT`、学習の成果物を置く場所は `RSNA_OUTPUT_ROOT` で変えられます。
 
 ## 使い方
 
+上から順に実行すると、最初から最後まで再現できます。画像を扱う処理は GPU のある環境（Kaggle Notebook など）で実行してください。
+
 ```bash
-uv run rsna-aneurysm split                                              # CVの分割を作って固定
-uv run rsna-aneurysm train --exp configs/exp/exp000_metadata_baseline.yaml
-uv run rsna-aneurysm results                                            # 実験の一覧
+rsna-aneurysm split                              # CV の分割（folds.csv）を作って固定する（最初の1回だけ）
+rsna-aneurysm preprocess --exp exp007 --n-jobs 4 # DICOM を 64枚 × 256px のボリュームにする
+rsna-aneurysm localize-slices --exp exp007       # 動脈瘤の位置（train_localizers.csv）をスライス番号に直す
+rsna-aneurysm series-geometry --exp exp007       # 患者の左右が画像のどの軸かを調べる（左右反転に使う）
+rsna-aneurysm train --exp exp007                 # CV で学習・評価する（重みは outputs/<実験名>/fold*.pt）
+rsna-aneurysm predict --exp exp007 --series-root <DICOM のフォルダ> --out submission.csv
+rsna-aneurysm results                            # 記録した実験の一覧
 ```
 
-Kaggle Notebook 上で実行するときは `--paths configs/paths/kaggle.yaml` を付けるか、
-環境変数 `RSNA_DATA_ROOT` でデータの場所を指定します。
+- `predict` は、`--series-root` の下にあるシリーズのフォルダを1つずつ推論します。学習と同じ前処理をその場で行い、fold ごとのモデルの平均を出します
+- `predict --fold 0` とすると、train の fold 0 で推論して、正解と比べたスコアも表示します。DICOM から直接推論したときに CV と同じスコアが出るかを確かめられます
+- Kaggle Notebook の上では、`--paths kaggle` を付けると Kaggle 用のパスになります
+
+### Kaggle への提出
+
+このコンペはコード提出型で、評価用 API（`kaggle_evaluation`）がシリーズのフォルダを1つずつ渡してきます。
+`rsna_aneurysm.predict.kaggle_predict_fn` で作った関数を、API のサーバーに渡します。
+
+```python
+import kaggle_evaluation.rsna_inference_server
+from rsna_aneurysm.config import load_config
+from rsna_aneurysm.predict import Predictor, kaggle_predict_fn
+
+cfg = load_config("exp007", paths="kaggle")
+fn = kaggle_predict_fn(
+    lambda: Predictor.from_config(cfg, ["<重みのフォルダ>"])
+)  # 重みは最初のシリーズで読み込む
+server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
+server.serve()
+```
+
+インターネットなしで動きます（torch・timm・pydicom は Kaggle に最初から入っているものを使います）。
+
+## 結果
+
+fold 0 のスコア（評価指標は上の「タスクと評価」のとおり）。1回の実験で変えるのは1か所だけです。
+
+| 実験 | 変更 | fold 0 |
+|---|---|---|
+| exp000 | メタデータ（年齢・性別・モダリティ）のロジスティック回帰 | 0.635（5fold CV 0.641） |
+| exp001 | 2.5D EfficientNet-B0、64スライス × 256px、10エポック | 0.656 |
+| exp002 | 5エポック | 0.663 |
+| exp003 | スライスごとの補助の損失（位置の情報を使う） | 0.663 |
+| exp004 | 補助の損失で陽性の重みを 50 に | 0.709 |
+| exp005 | 左右反転（ラベルの左右も入れ替える） | 0.705 |
+| exp006 | 8エポック | 0.738（5fold CV 0.723） |
+| exp007 | EfficientNet-B2 | **0.744** |
+
+方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
 
 ## 構成
 
@@ -40,24 +100,25 @@ Kaggle Notebook 上で実行するときは `--paths configs/paths/kaggle.yaml` 
 ├── src/rsna_aneurysm/
 │   ├── cli.py              # rsna-aneurysm コマンド
 │   ├── config.py           # base → paths → exp の順に設定を重ねる
-│   ├── dataio/             # CSV・DICOMの読み込み
-│   ├── models/             # モデル（model.type で選択）
-│   ├── evaluation/         # 評価指標・CV分割（固定）
-│   ├── train.py / predict.py / tracking.py
-├── configs/
+│   ├── dataio/             # CSV・DICOM の読み込み
+│   ├── models/             # モデル（model.type で選ぶ）
+│   ├── evaluation/         # 評価指標・CV 分割（固定）
+│   ├── preprocess.py / localizer.py / geometry.py
+│   └── train.py / predict.py / tracking.py
+├── configs/                # wheel に同梱される
 │   ├── base.yaml           # ラベル、評価指標、CV
 │   ├── paths/              # local.yaml / kaggle.yaml
 │   └── exp/                # 実験ごとの設定
 ├── experiments/            # results.jsonl、strategy.md
-├── notebooks/              # Kaggle提出用の薄いNotebook
-├── tests/
+├── scripts/kaggle_job.py   # 手元から Kaggle Notebook でテスト・前処理・学習を回す開発用ツール
+├── tests/                  # 偽のデータだけを使うテスト
 └── data/                   # データ置き場（コミットしない）
 ```
 
-## CVについて
+## CV について
 
-DICOMタグを調べたところ、PatientID と StudyInstanceUID はすべてのシリーズで別々の値でした（匿名化のため）。
-そのため、CVはシリーズ単位で「動脈瘤の有無」を層化した5分割にしています（seed固定で再現可能）。
+DICOM タグを調べたところ、PatientID と StudyInstanceUID はすべてのシリーズで別々の値でした（匿名化のため）。
+そのため、CV はシリーズ単位で「動脈瘤があるかどうか」を層化した5分割にしています（seed 固定で再現できます）。
 
 ## ライセンス
 

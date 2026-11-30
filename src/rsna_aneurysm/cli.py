@@ -11,7 +11,7 @@
   rsna-aneurysm tags --series-root <dir>  DICOMタグ（IDのみ）をCSVに書き出す（Kaggle上で実行）
   rsna-aneurysm results                   記録済みの実験を一覧表示する
 
-共通オプション: --paths configs/paths/kaggle.yaml（既定は local.yaml）
+共通オプション: --paths kaggle（既定は local）。--exp・--paths は短い名前でもファイルのパスでもよい
 """
 
 from __future__ import annotations
@@ -190,7 +190,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_paths(p: argparse.ArgumentParser) -> None:
         p.add_argument(
-            "--paths", type=Path, default=None, help="configs/paths/*.yaml（既定: local.yaml）"
+            "--paths",
+            type=Path,
+            default=None,
+            help="configs/paths/*.yaml か短い名前（kaggle / local。既定: local）",
         )
 
     p = sub.add_parser("download", help="コンペのデータを取得")
@@ -218,7 +221,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("localize-slices", help="localizer を前処理と同じ並びのスライス番号に直す")
     add_paths(p)
-    p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml")
+    p.add_argument(
+        "--exp", type=Path, required=True, help="configs/exp/*.yaml か短い名前（例: exp007）"
+    )
     p.add_argument("--limit", type=int, default=None, help="先頭の N シリーズだけ（お試し用）")
     p.add_argument("--n-jobs", type=int, default=1, help="並列に処理するプロセス数")
     p.add_argument("--strict", action="store_true", help="1行でも失敗したら終了コード 1")
@@ -226,7 +231,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("series-geometry", help="患者の左右がボリュームのどの軸かを調べる")
     add_paths(p)
-    p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml")
+    p.add_argument(
+        "--exp", type=Path, required=True, help="configs/exp/*.yaml か短い名前（例: exp007）"
+    )
     p.add_argument("--limit", type=int, default=None, help="先頭の N シリーズだけ（お試し用）")
     p.add_argument("--n-jobs", type=int, default=1, help="並列に処理するプロセス数")
     p.add_argument("--strict", action="store_true", help="1件でも失敗したら終了コード 1")
@@ -234,7 +241,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("train", help="CVで学習・評価する")
     add_paths(p)
-    p.add_argument("--exp", type=Path, required=True, help="configs/exp/*.yaml")
+    p.add_argument(
+        "--exp", type=Path, required=True, help="configs/exp/*.yaml か短い名前（例: exp007）"
+    )
     p.add_argument("--no-log", action="store_true", help="results.jsonl に記録しない")
     p.add_argument(
         "--folds",

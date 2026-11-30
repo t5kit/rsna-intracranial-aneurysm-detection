@@ -39,6 +39,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/rsna_aneurysm"]
 
+# 設定（ラベル・評価・実験）を wheel に同梱する。pip install しただけで --exp exp007 のように使える
+[tool.hatch.build.targets.wheel.force-include]
+"configs" = "rsna_aneurysm/configs"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
