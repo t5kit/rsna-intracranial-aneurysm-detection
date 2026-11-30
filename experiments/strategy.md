@@ -149,6 +149,11 @@
   → **スコア 0.74373**（学習時の OOF 0.74371 と一致）。予測値の差は平均 0.0004、最大 0.033（学習時は GPU の半精度、推論は CPU の単精度のため）
   - 前処理〜推論が学習と食い違っていないことを確認。読めなかったシリーズ 0 件
   - CPU だと 1シリーズ約 12秒（870件で 2.9時間）。提出では GPU を使う想定
+- 提出用ノートブック（2026-11-30、submit-exp007-check、CPU・インターネットなし）：公式の評価用 API（kaggle_evaluation.rsna_inference_server）を
+  run_local_gateway で動かし、train の 5 シリーズで submission.parquet（5行 × ID＋14列）ができることを確認
+  - API の仕様（コンペのデータの kaggle_evaluation/rsna_gateway.py）：predict(シリーズのフォルダのパス) → ラベル名の列の1行の表。1シリーズ 30分まで。
+    起動時間の制限があるので、重みは最初のシリーズが来たときに読み込む
+  - torch・timm・pydicom 3 は Kaggle に入っているので、追加のパッケージは不要
   - fold：0.6345 / 0.6570 / 0.6527 / 0.6614 / 0.6318
   - Aneurysm Present 0.664。部位は 0.535（Other Posterior Circulation）〜 0.705（Right PComm）
   - 画像なしの下限の目安。パイプライン（読み込み → CV → 評価 → 記録）が端から端まで動くことを確認
