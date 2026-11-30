@@ -410,7 +410,8 @@ import kaggle_evaluation.rsna_inference_server  # noqa: E402
 from rsna_aneurysm.config import load_config  # noqa: E402
 from rsna_aneurysm.predict import Predictor, kaggle_predict_fn  # noqa: E402
 
-cfg = load_config(os.path.join(WORK, EXP), paths=os.path.join(WORK, "configs/paths/kaggle.yaml"))
+os.chdir(WORK)  # configs/base.yaml を相対パスで読むため
+cfg = load_config(EXP, paths="configs/paths/kaggle.yaml")
 
 
 def make_predictor():
