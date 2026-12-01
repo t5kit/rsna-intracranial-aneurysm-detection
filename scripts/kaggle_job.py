@@ -42,6 +42,7 @@ PAYLOAD_PATHS = [
     "pyproject.toml",
     "scripts/diag_memory.py",
     "scripts/profile_predict.py",
+    "scripts/eval_tta.py",
 ]
 COMPETITION = "rsna-intracranial-aneurysm-detection"
 SMALL_FILES = r".*\.(log|txt|json|jsonl|csv)$"
