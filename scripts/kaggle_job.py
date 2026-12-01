@@ -35,7 +35,14 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JOBS_ROOT = REPO_ROOT / "kaggle_jobs"
-PAYLOAD_PATHS = ["src", "configs", "tests", "pyproject.toml", "scripts/diag_memory.py"]
+PAYLOAD_PATHS = [
+    "src",
+    "configs",
+    "tests",
+    "pyproject.toml",
+    "scripts/diag_memory.py",
+    "scripts/profile_predict.py",
+]
 COMPETITION = "rsna-intracranial-aneurysm-detection"
 SMALL_FILES = r".*\.(log|txt|json|jsonl|csv)$"
 
@@ -255,6 +262,24 @@ JOBS: dict[str, Job] = {
         timeout_sec=4 * 3600,
         input_jobs=["train-exp007"],
         with_folds=True,
+    ),
+    "profile-predict": Job(
+        commands=[
+            [
+                "bash",
+                "-c",
+                "python scripts/profile_predict.py "
+                + EXP007
+                + " "
+                + KAGGLE_PATHS[1]
+                + " $(find /kaggle/input"
+                " -path '*/" + COMPETITION + "' -prune -o -path '*exp007_cnn25d_b2/fold0.pt' -print"
+                " | head -1) 30",
+            ]
+        ],
+        description="推論の工程ごとの時間を測る（exp007 の重み、30 シリーズ、CPU）",
+        timeout_sec=3600,
+        input_jobs=["train-exp007"],
     ),
     "submit-exp007-check": Job(
         commands=[],
