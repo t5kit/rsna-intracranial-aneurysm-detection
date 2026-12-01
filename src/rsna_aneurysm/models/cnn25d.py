@@ -188,6 +188,21 @@ def release_memory() -> float | None:
         return None
 
 
+def limit_malloc_arenas(n: int = 2) -> bool:
+    """glibc がスレッドごとに作るメモリ領域（arena）の数を n までにする（mallopt の M_ARENA_MAX）。Linux 以外は False。
+
+    DataParallel は forward のたびに GPU ごとの新しいスレッドを作る。スレッドごとに arena が増えて断片化し、
+    学習中にメモリが増え続ける（2026-12-01 の診断で確認）。学習の結果は変わらない。
+    すでにある arena には効かないので、スレッドを作る前（学習の最初）に呼ぶ。
+    """
+    import ctypes
+
+    try:
+        return bool(ctypes.CDLL("libc.so.6").mallopt(-8, n))  # -8 = M_ARENA_MAX
+    except (OSError, AttributeError):
+        return False
+
+
 def memory_info() -> str:
     """Linux なら空きメモリと、このプロセスのメモリの内訳（GB）。Kaggle で強制終了の原因を調べるため。
 
@@ -409,6 +424,7 @@ class CNN25D:
         )
         net = net.to(self.device)
         if self.device.type == "cuda" and torch.cuda.device_count() > 1:
+            limit_malloc_arenas()  # DataParallel のスレッドでメモリが断片化して増えるのを防ぐ
             net = nn.DataParallel(net)
         self.net = net
 

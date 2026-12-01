@@ -85,19 +85,25 @@ def rss() -> str:
     )
 
 
-def train_steps(exp: str, paths: str, steps: int = 200) -> None:
+def train_steps(exp: str, paths: str, steps: int = 200, arena_max: int | None = None) -> None:
     """CPU で本物のデータを使って学習を steps ステップずつ2回まわし、メモリの増え方を比べる。
 
     前半：ふつうに学習する。後半：1ステップごとに新しいスレッドの中で forward / backward する
     （DataParallel は GPU ごとにスレッドを作って forward する。それと同じ形）。
     後半だけ増えて malloc_trim で戻るなら、スレッドごとのメモリ領域（glibc の arena）の断片化が原因。
+    arena_max を渡すと、最初に arena の数を制限して、スレッドの中だけでまわす（直し方の確認）。
     """
     import threading
 
     import torch
     import torch.nn.functional as F
 
-    from rsna_aneurysm.models.cnn25d import Net25D, release_memory
+    from rsna_aneurysm.models.cnn25d import Net25D, limit_malloc_arenas, release_memory
+
+    phases = ("ふつう", "スレッド")
+    if arena_max is not None:
+        print(f"arena の数を {arena_max} までにする: {limit_malloc_arenas(arena_max)}", flush=True)
+        phases = ("スレッド",)
 
     torch.set_num_threads(2)
     cfg = load_config(exp, paths=paths)
@@ -133,7 +139,7 @@ def train_steps(exp: str, paths: str, steps: int = 200) -> None:
         return float(loss)
 
     print(f"開始: {rss()}", flush=True)
-    for phase in ("ふつう", "スレッド"):
+    for phase in phases:
         loader = model._loader(keep, targets, shuffle=True, slice_targets=st, **aug)
         start = time.monotonic()
         for i, batch in enumerate(loader, 1):
@@ -159,6 +165,7 @@ def train_steps(exp: str, paths: str, steps: int = 200) -> None:
 
 if __name__ == "__main__":
     if sys.argv[1] == "--train":
-        train_steps(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        arena = int(sys.argv[5]) if len(sys.argv) > 5 else None
+        train_steps(sys.argv[2], sys.argv[3], int(sys.argv[4]), arena)
     else:
         main(*sys.argv[1:3])
