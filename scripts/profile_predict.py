@@ -1,6 +1,6 @@
 """推論の工程ごとの時間を測る（Kaggle の上で実行する開発用。画像は出さず、時間と件数だけを出す）。
 
-  python scripts/profile_predict.py <exp.yaml> <paths.yaml> <重み fold0.pt> [シリーズ数]
+  python scripts/profile_predict.py <exp.yaml> <paths.yaml> <重み fold0.pt> [シリーズ数] [並行に読む数]
 
 工程：ヘッダーの読み込み（list_frames）→ 並べ替え → 画素の読み込み（read_frames）→ リサイズ → 正規化 → モデル
 """
@@ -29,24 +29,25 @@ from rsna_aneurysm.preprocess import volume_params
 def main() -> None:
     exp, paths, ckpt = sys.argv[1:4]
     n = int(sys.argv[4]) if len(sys.argv) > 4 else 30
+    w = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     cfg = load_config(exp, paths=paths)
     n_slices, size = volume_params(cfg)
     root = find_data_root(cfg) / "series"
     uids = load_train(cfg)[cfg.id_column].sample(n, random_state=0).tolist()
     model = CNN25D.load(ckpt)
-    print(f"device {model.device}、{n} シリーズ", flush=True)
+    print(f"device {model.device}、{n} シリーズ、並行に読む数 {w}", flush=True)
 
     stages = ["headers", "sort", "pixels", "resize", "normalize", "model"]
     times = {k: [] for k in stages}
     n_files = []
     for i, uid in enumerate(uids):
         t = [time.perf_counter()]
-        frames, _ = list_frames(root / uid)
+        frames, _ = list_frames(root / uid, n_workers=w)
         t.append(time.perf_counter())
         frames = sort_frames(frames)
         t.append(time.perf_counter())
         chosen = [frames[j] for j in select_indices(len(frames), n_slices)]
-        slices = read_frames(chosen)
+        slices = read_frames(chosen, n_workers=w)
         t.append(time.perf_counter())
         vol = resize_slices(slices, size)
         t.append(time.perf_counter())
@@ -67,7 +68,10 @@ def main() -> None:
         print(
             f"  {k:<10} 平均 {v.mean():6.2f}秒  最大 {v.max():6.2f}秒  （{v.sum() / total:5.1%}）"
         )
-    print(f"  1シリーズ平均 {total / (n - 1):.2f}秒")
+    per = total / (n - 1)
+    print(f"  1シリーズ平均 {per:.2f}秒")
+    for m in (1000, 2000, 4000):
+        print(f"  {m} シリーズなら約 {per * m / 3600:.1f}時間")
     # ファイル数とヘッダーの時間の関係（1ファイルあたり）
     per_file = np.array(times["headers"][1:]) / np.array(n_files[1:])
     print(f"ヘッダー 1ファイルあたり 平均 {per_file.mean() * 1000:.1f}ms")

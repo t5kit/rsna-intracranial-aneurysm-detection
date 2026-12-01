@@ -288,6 +288,25 @@ JOBS: dict[str, Job] = {
         timeout_sec=3600,
         input_jobs=["train-exp007"],
     ),
+    "profile-predict-gpu": Job(
+        commands=[
+            [
+                "bash",
+                "-c",
+                "python scripts/profile_predict.py "
+                + EXP007
+                + " "
+                + KAGGLE_PATHS[1]
+                + " $(find /kaggle/input"
+                " -path '*/" + COMPETITION + "' -prune -o -path '*exp007_cnn25d_b2/fold0.pt' -print"
+                " | head -1) 60 8",
+            ]
+        ],
+        description="提出と同じ条件（GPU、DICOM を 8 スレッドで読む）で推論の工程ごとの時間を測る（60 シリーズ）",
+        gpu=True,
+        timeout_sec=3600,
+        input_jobs=["train-exp007"],
+    ),
     "profile-workers": Job(
         commands=[
             ["python", "scripts/profile_predict.py", "--workers", EXP007, KAGGLE_PATHS[1], "80"]
