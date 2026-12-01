@@ -491,7 +491,9 @@ def make_predictor():
     return Predictor.from_config(cfg, ckpts)
 
 
-server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(kaggle_predict_fn(make_predictor))
+# 時間の上限：1シリーズ 60秒、全体 7.5時間（超えたら陽性率を返し、実行時間の制限を必ず守る）
+fn = kaggle_predict_fn(make_predictor, series_timeout=60, total_budget=7.5 * 3600)
+server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 
 if os.getenv("KAGGLE_IS_COMPETITION_RERUN"):
     server.serve()
@@ -507,6 +509,7 @@ else:
     sub = pd.read_parquet("/kaggle/working/submission.parquet")
     print("submission.parquet:", sub.shape, list(sub.columns))
     print(sub.drop(columns="SeriesInstanceUID").describe().loc[["min", "max"]].round(3).to_string())
+    print("時間の上限で飛ばした件数:", fn.state)
 '''
 
 

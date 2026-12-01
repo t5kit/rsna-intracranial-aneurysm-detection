@@ -18,6 +18,7 @@ kaggle_predict_fn() で作った関数を API のサーバーに渡す（重み�
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from glob import glob
@@ -169,6 +170,9 @@ def kaggle_predict_fn(
     predictor: Predictor | Callable[[], Predictor],
     *,
     shared_dir: str | Path | None = "/kaggle/shared",
+    series_timeout: float | None = 60.0,
+    total_budget: float | None = 7.5 * 3600,
+    clock: Callable[[], float] = time.monotonic,
 ):
     """Kaggle の評価用 API（kaggle_evaluation.rsna_inference_server）に渡す関数を作る。
 
@@ -178,21 +182,54 @@ def kaggle_predict_fn(
 
     サーバーの起動前に時間のかかる処理をすると起動時間の制限にかかるので、predictor の代わりに
     Predictor を作る関数を渡すと、最初のシリーズが来たときに1回だけ作る（重みの読み込みを遅らせる）。
+
+    実行時間の制限を必ず守るため、時間の上限を2つ付ける（超えたら学習データの陽性率を返す）:
+      series_timeout：1シリーズの推論（読み込み＋モデル）の秒数。重みの読み込みは含まない
+      total_budget：この関数を作ってからの秒数。超えたら残りのシリーズは推論しない
+    どちらも None なら上限なし。1シリーズの上限を超えた推論は止められないので、裏で走り終わるのを待たずに次へ進む
     """
-    state: dict[str, Predictor] = {}
+    state: dict = {"skipped_timeout": 0, "skipped_budget": 0}
+    start = clock()
 
     def get() -> Predictor:
         if "p" not in state:
             state["p"] = predictor if isinstance(predictor, Predictor) else predictor()
         return state["p"]
 
+    def run_with_timeout(p: Predictor, path: Path) -> np.ndarray | None:
+        if series_timeout is None:
+            return p.predict_series(path).to_numpy()
+        result: list[np.ndarray] = []
+        th = threading.Thread(
+            target=lambda: result.append(p.predict_series(path).to_numpy()), daemon=True
+        )
+        th.start()
+        th.join(series_timeout)
+        return result[0] if result else None
+
     def predict(series_path: str) -> pd.DataFrame:
         try:
             p = get()
-            probs = p.predict_series(Path(series_path))
+            probs = None
+            if total_budget is not None and clock() - start > total_budget:
+                state["skipped_budget"] += 1
+                if state["skipped_budget"] == 1:
+                    print("全体の時間の上限を超えたので、残りは陽性率を返します", flush=True)
+            else:
+                probs = run_with_timeout(p, Path(series_path))
+                if probs is None:
+                    state["skipped_timeout"] += 1
+                    print(
+                        f"1シリーズの時間の上限（{series_timeout:.0f}秒）を超えました"
+                        f"（{state['skipped_timeout']} 件目）: {Path(series_path).name}",
+                        flush=True,
+                    )
+            if probs is None:
+                probs = p.prior.copy()
         finally:
             if shared_dir is not None:
                 shutil.rmtree(shared_dir, ignore_errors=True)
-        return pd.DataFrame([probs.to_numpy()], columns=p.labels)
+        return pd.DataFrame([probs], columns=p.labels)
 
+    predict.state = state  # 確認用（上限で飛ばした件数）
     return predict

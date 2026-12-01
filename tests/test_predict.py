@@ -1,5 +1,7 @@
 """推論（predict.py）を偽のモデルと偽の DICOM で確かめる（torch なしで動く。実データは使わない）。"""
 
+import time
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -149,3 +151,42 @@ def test_kaggle_predict_fn_builds_predictor_lazily_once(tmp_path, labels):
     fn(str(tmp_path / "s"))
     fn(str(tmp_path / "s"))
     assert calls == [1]
+
+
+class SlowModel(FakeModel):
+    def predict_volumes(self, vols):
+        time.sleep(1.0)
+        return super().predict_volumes(vols)
+
+
+def test_kaggle_predict_fn_series_timeout_returns_prior(tmp_path, labels):
+    write_series(tmp_path / "s", n=5)
+    fn = kaggle_predict_fn(
+        Predictor([SlowModel(labels, prior=0.3)], n_slices=4, image_size=8),
+        shared_dir=None,
+        series_timeout=0.2,
+    )
+    t = time.monotonic()
+    out = fn(str(tmp_path / "s"))
+    assert time.monotonic() - t < 0.9  # 待ち続けない
+    np.testing.assert_allclose(out.to_numpy(), 0.3)
+    assert fn.state["skipped_timeout"] == 1
+
+
+def test_kaggle_predict_fn_total_budget_skips_rest(tmp_path, labels):
+    write_series(tmp_path / "s", n=5)
+    now = [0.0]
+    model = FakeModel(labels, prior=0.3)
+    fn = kaggle_predict_fn(
+        Predictor([model], n_slices=4, image_size=8),
+        shared_dir=None,
+        total_budget=100,
+        clock=lambda: now[0],
+    )
+    first = fn(str(tmp_path / "s"))
+    assert not np.allclose(first.to_numpy(), 0.3) and len(model.shapes) == 1
+    now[0] = 101
+    out = fn(str(tmp_path / "s"))
+    np.testing.assert_allclose(out.to_numpy(), 0.3)
+    assert len(model.shapes) == 1  # 推論していない
+    assert fn.state["skipped_budget"] == 1
