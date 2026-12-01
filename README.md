@@ -69,13 +69,24 @@ from rsna_aneurysm.predict import Predictor, kaggle_predict_fn
 
 cfg = load_config("exp007", paths="kaggle")
 fn = kaggle_predict_fn(
-    lambda: Predictor.from_config(cfg, ["<重みのフォルダ>"])
-)  # 重みは最初のシリーズで読み込む
+    lambda: Predictor.from_config(cfg, ["<重みのフォルダ>"]),  # 重みは最初のシリーズで読み込む
+    series_timeout=60,          # 1シリーズ 60秒を超えたら、学習データの陽性率を返す
+    total_budget=7.5 * 3600,    # 全体で 7.5時間を超えたら、残りは陽性率を返す
+)
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 server.serve()
 ```
 
-インターネットなしで動きます（torch・timm・pydicom は Kaggle に最初から入っているものを使います）。
+- インターネットなしで動きます（torch・timm・pydicom は Kaggle に最初から入っているものを使います）
+- 推論の速さ（Kaggle の GPU、EfficientNet-B2 1つ）：1シリーズ平均 約1.8秒。DICOM は 8 スレッドで並行に読みます
+- 時間の上限は、実行時間の制限を超えて提出が失敗するのを防ぐためのものです。上限で飛ばしたシリーズの数はログに出ます
+
+### 学習のメモリについて
+
+GPU 2枚で学習するとき（`DataParallel`）、学習が進むにつれてメモリが増え続ける問題がありました（EfficientNet-B2 で 1エポック約 2.6GB）。
+原因は、`DataParallel` が forward のたびに作るスレッドごとに、glibc がメモリ置き場（arena）を作って断片化することでした。
+`DataParallel` を使うときは arena の数を 2 までに制限し、エポックごとに `malloc_trim` で OS に返すようにしています（学習の結果は変わりません）。
+CPU での再現では増えなくなることを確認済みで、GPU 2枚での確認はこれからです。それまでは、fold ごとに別のプロセスで学習するのが安全です（例：`rsna-aneurysm train --exp exp007 --folds 1`）。
 
 ## 結果
 
