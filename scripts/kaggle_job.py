@@ -213,6 +213,13 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    "diag-memory-train": Job(
+        commands=[["python", "scripts/diag_memory.py", "--train", EXP006, KAGGLE_PATHS[1], "200"]],
+        description="メモリがたまる原因の診断（CPU で本物のデータを学習。ふつう / スレッドの中で各200ステップ）",
+        timeout_sec=3 * 3600,
+        input_jobs=["preprocess", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
     "train-exp006-f1234": Job(
         commands=[[*_train(EXP006)[0], "--folds", "1", "2", "3", "4"]],
         description="exp006 の残りの fold 1〜4（1プロセスで連続。fold 2 の途中でメモリ不足で止まった）",

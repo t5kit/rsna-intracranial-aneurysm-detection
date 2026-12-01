@@ -162,21 +162,51 @@ class Net25D(nn.Module):
         return logits
 
 
+def _proc_status_gb(keys: tuple[str, ...]) -> dict[str, float]:
+    out = {}
+    with open("/proc/self/status") as f:
+        for line in f:
+            k = line.split(":", 1)[0]
+            if k in keys:
+                out[k] = int(line.split()[1]) / 1024**2  # kB → GB
+    return out
+
+
+def release_memory() -> float | None:
+    """断片化して OS に返されていないメモリを返す（glibc の malloc_trim）。返せた量（GB）。Linux 以外は None。
+
+    学習の結果は変わらない。返せた量が大きければ、メモリが増える原因は断片化だと分かる。
+    """
+    import ctypes
+
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        before = _proc_status_gb(("RssAnon",))["RssAnon"]
+        libc.malloc_trim(0)
+        return before - _proc_status_gb(("RssAnon",))["RssAnon"]
+    except (OSError, KeyError, AttributeError):
+        return None
+
+
 def memory_info() -> str:
-    """Linux なら「空き / 全体」のメモリ（GB）。Kaggle で強制終了の原因を調べるため。"""
+    """Linux なら空きメモリと、このプロセスのメモリの内訳（GB）。Kaggle で強制終了の原因を調べるため。
+
+    内訳：通常（RssAnon、ヒープなど）・共有（RssShmem、DataLoader のワーカーから受け取るバッチ）・ファイル（RssFile）
+    """
     try:
         info = {}
         with open("/proc/meminfo") as f:
             for line in f:
                 key, value = line.split(":", 1)
                 info[key] = int(value.split()[0]) / 1024**2  # kB → GB
-        with open("/proc/self/status") as f:
-            rss = next(int(x.split()[1]) for x in f if x.startswith("VmRSS")) / 1024**2
+        st = _proc_status_gb(("VmRSS", "RssAnon", "RssShmem", "RssFile"))
         return (
             f"空きメモリ {info['MemAvailable']:.1f}/{info['MemTotal']:.1f}GB、"
-            f"このプロセス {rss:.1f}GB"
+            f"このプロセス {st['VmRSS']:.1f}GB"
+            f"（通常 {st.get('RssAnon', 0):.1f} / 共有 {st.get('RssShmem', 0):.1f}"
+            f" / ファイル {st.get('RssFile', 0):.1f}）"
         )
-    except (OSError, KeyError, ValueError, StopIteration):
+    except (OSError, KeyError, ValueError):
         return ""
 
 
@@ -442,6 +472,9 @@ class CNN25D:
             self.history.append(rec)
             gc.collect()
             mem = memory_info()
+            freed = release_memory()  # 断片化したメモリを OS に返す（結果は変わらない）
+            if freed is not None:
+                mem += f"、断片化から返した分 {freed:.1f}GB"
             print(msg + f"（{rec['seconds']:.0f}秒{'、' + mem if mem else ''}）", flush=True)
         return self
 

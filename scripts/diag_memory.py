@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import gc
 import subprocess
 import sys
 import time
@@ -75,5 +76,89 @@ def main(exp: str, paths: str, epochs: int = 3) -> None:
         log(f"epoch {epoch + 1} 検証の読み込み後")
 
 
+def rss() -> str:
+    from rsna_aneurysm.models.cnn25d import _proc_status_gb
+
+    st = _proc_status_gb(("VmRSS", "RssAnon", "RssShmem"))
+    return (
+        f"このプロセス {st['VmRSS']:.2f}（通常 {st['RssAnon']:.2f} / 共有 {st['RssShmem']:.2f}）GB"
+    )
+
+
+def train_steps(exp: str, paths: str, steps: int = 200) -> None:
+    """CPU で本物のデータを使って学習を steps ステップずつ2回まわし、メモリの増え方を比べる。
+
+    前半：ふつうに学習する。後半：1ステップごとに新しいスレッドの中で forward / backward する
+    （DataParallel は GPU ごとにスレッドを作って forward する。それと同じ形）。
+    後半だけ増えて malloc_trim で戻るなら、スレッドごとのメモリ領域（glibc の arena）の断片化が原因。
+    """
+    import threading
+
+    import torch
+    import torch.nn.functional as F
+
+    from rsna_aneurysm.models.cnn25d import Net25D, release_memory
+
+    torch.set_num_threads(2)
+    cfg = load_config(exp, paths=paths)
+    labels = cfg.all_labels
+    df = load_train_with_folds(cfg)
+    tr = df[df["fold"] != 0]
+    model = CNN25D.from_config(cfg)
+    model.device = torch.device("cpu")
+    model.batch_size = 2
+    paths_tr, exists = model._paths(tr)
+    keep = [p for p, e in zip(paths_tr, exists, strict=True) if e]
+    st = [t for t, e in zip(model._slice_targets(tr, labels), exists, strict=True) if e]
+    axes = [a for a, e in zip(model._lr_axes(tr), exists, strict=True) if e]
+    targets = tr.loc[exists, labels].to_numpy(dtype="float32")
+    aug = dict(flip_prob=model.flip_prob, lr_axes=axes, swap=lr_swap_index(labels))
+    net = Net25D("efficientnet_b0", len(labels), pretrained=False, pooling="max", aux=True)
+    opt = torch.optim.AdamW(net.parameters(), lr=1e-4)
+
+    def step(batch):
+        x, y, s, m = batch
+        logits, sl = net(x, with_slices=True)
+        loss = F.binary_cross_entropy_with_logits(logits, y)
+        loss = (
+            loss
+            + F.binary_cross_entropy_with_logits(sl, s, reduction="none")
+            .mean(dim=(1, 2))
+            .mul(m)
+            .mean()
+        )
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        opt.step()
+        return float(loss)
+
+    print(f"開始: {rss()}", flush=True)
+    for phase in ("ふつう", "スレッド"):
+        loader = model._loader(keep, targets, shuffle=True, slice_targets=st, **aug)
+        start = time.monotonic()
+        for i, batch in enumerate(loader, 1):
+            if phase == "ふつう":
+                step(batch)
+            else:
+                th = threading.Thread(target=step, args=(batch,))
+                th.start()
+                th.join()
+            if i % 50 == 0:
+                print(
+                    f"  {phase} {i}/{steps}（{time.monotonic() - start:.0f}秒）: {rss()}",
+                    flush=True,
+                )
+            if i >= steps:
+                break
+        del loader
+        gc.collect()
+        print(f"{phase} の後: {rss()}", flush=True)
+        freed = release_memory()
+        print(f"  malloc_trim で返した分 {freed:.2f}GB → {rss()}", flush=True)
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    if sys.argv[1] == "--train":
+        train_steps(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    else:
+        main(*sys.argv[1:3])
