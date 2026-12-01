@@ -57,3 +57,29 @@ def test_preprocess_parallel_and_limit(tmp_path, monkeypatch, labels):
     assert main(["preprocess", "--exp", str(exp), "--limit", "2", "--n-jobs", "2"]) == 0
     out_dir = tmp_path / "processed" / "volumes_z4_s32"
     assert sorted(p.stem for p in out_dir.glob("*.npz")) == uids[:2]
+
+
+def test_preprocess_with_crop_uses_own_folder(tmp_path, monkeypatch, labels):
+    exp, uids = _setup(tmp_path, monkeypatch, labels)
+    cfg = yaml.safe_load(exp.read_text())
+    cfg["volume"]["crop"] = [0.12, 0.72, 0.2, 0.8]
+    exp.write_text(yaml.safe_dump(cfg))
+    assert main(["preprocess", "--exp", str(exp), "--limit", "1"]) == 0
+    out_dir = tmp_path / "processed" / "volumes_z4_s32_c12-72-20-80"
+    with np.load(out_dir / f"{uids[0]}.npz") as z:
+        assert z["vol"].shape == (4, 32, 32)
+    assert not (tmp_path / "processed" / "volumes_z4_s32").exists()
+
+
+def test_volume_crop_validates(tmp_path):
+    import pytest
+
+    from rsna_aneurysm.preprocess import volume_crop
+
+    class C(dict):
+        pass
+
+    assert volume_crop(C(volume={})) is None
+    assert volume_crop(C(volume={"crop": [0, 0.5, 0.1, 0.9]})) == (0.0, 0.5, 0.1, 0.9)
+    with pytest.raises(ValueError):
+        volume_crop(C(volume={"crop": [0.6, 0.5, 0.1, 0.9]}))

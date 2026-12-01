@@ -68,6 +68,7 @@ EXP004 = "configs/exp/exp004_cnn25d_aux_posw50.yaml"
 EXP005 = "configs/exp/exp005_cnn25d_flip.yaml"
 EXP006 = "configs/exp/exp006_cnn25d_flip_8ep.yaml"
 EXP007 = "configs/exp/exp007_cnn25d_b2.yaml"
+EXP008 = "configs/exp/exp008_cnn25d_b2_crop.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -204,6 +205,31 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=int(3.5 * 3600),
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "preprocess-crop": Job(
+        commands=[
+            [
+                "python",
+                "-m",
+                "rsna_aneurysm.cli",
+                "preprocess",
+                "--exp",
+                EXP008,
+                *KAGGLE_PATHS,
+                "--n-jobs",
+                "4",
+            ]
+        ],
+        description="前処理（全シリーズ、頭部のあたりを切り出してから 256px。exp008 用、CPU）",
+        timeout_sec=12 * 3600,
+    ),
+    "train-exp008": Job(
+        commands=_train(EXP008),
+        description="exp008 の学習（exp007 ＋ 頭部の切り出し、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(3.5 * 3600),
+        input_jobs=["preprocess-crop", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
     "diag-memory": Job(

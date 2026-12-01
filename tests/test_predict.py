@@ -190,3 +190,16 @@ def test_kaggle_predict_fn_total_budget_skips_rest(tmp_path, labels):
     np.testing.assert_allclose(out.to_numpy(), 0.3)
     assert len(model.shapes) == 1  # 推論していない
     assert fn.state["skipped_budget"] == 1
+
+
+def test_predictor_applies_crop(tmp_path, labels):
+    """Predictor は学習の前処理と同じ切り出しをしてからモデルに渡す。"""
+    from rsna_aneurysm.dataio.volume import load_volume
+
+    write_series(tmp_path / "s", n=6, shape=(40, 40))
+    crop = (0.25, 0.75, 0.25, 0.75)
+    model = FakeModel(labels)
+    pred = Predictor([model], n_slices=4, image_size=8, crop=crop)
+    s = pred.predict_series(tmp_path / "s")
+    vol, _ = load_volume(tmp_path / "s", n_slices=4, image_size=8, crop=crop)
+    np.testing.assert_allclose(s.iloc[0], vol.mean() / 255.0)

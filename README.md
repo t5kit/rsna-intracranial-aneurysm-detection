@@ -70,8 +70,8 @@ from rsna_aneurysm.predict import Predictor, kaggle_predict_fn
 cfg = load_config("exp007", paths="kaggle")
 fn = kaggle_predict_fn(
     lambda: Predictor.from_config(cfg, ["<重みのフォルダ>"]),  # 重みは最初のシリーズで読み込む
-    series_timeout=60,          # 1シリーズ 60秒を超えたら、学習データの陽性率を返す
-    total_budget=7.5 * 3600,    # 全体で 7.5時間を超えたら、残りは陽性率を返す
+    series_timeout=60,  # 1シリーズ 60秒を超えたら、学習データの陽性率を返す
+    total_budget=7.5 * 3600,  # 全体で 7.5時間を超えたら、残りは陽性率を返す
 )
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 server.serve()

@@ -1,0 +1,40 @@
+# exp007 からの変更は1つ：各スライスの頭部のあたりを切り出してから 256px にする（volume.crop）。
+# 上位解法はほぼ全チームが「ROI を切り出してから分類」（5位は脳の切り出しで +0.03〜0.05）。
+# 切り出しの範囲は train_localizers の位置（割合）から決めた：動脈瘤 2254 件の範囲は
+#   上下 0.160〜0.672、左右 0.251〜0.779 → 余白を付けて 上下 0.12〜0.74、左右 0.18〜0.82（左右は中央に対して対称）。
+# 全件が範囲に入る。面内の実質の解像度は約 1.6倍（256px のまま。384px は前処理の出力が 20GB を超えるため見送っていた）。
+# スライス方向（z）は動脈瘤が 0.00〜0.98 に広がるので切らない。
+#
+# 前処理（Kaggle の CPU Notebook）:
+#   rsna-aneurysm preprocess --exp configs/exp/exp008_cnn25d_b2_crop.yaml --paths configs/paths/kaggle.yaml --n-jobs 4
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp008_cnn25d_b2_crop.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp008_cnn25d_b2_crop
+  description: exp007 で、各スライスの頭部のあたり（上下 0.12〜0.74、左右 0.18〜0.82）を切り出してから 256px にする
+
+volume:
+  n_slices: 64
+  image_size: 256
+  crop: [0.12, 0.74, 0.18, 0.82]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50
+    flip_prob: 0.5

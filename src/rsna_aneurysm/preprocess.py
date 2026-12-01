@@ -1,6 +1,7 @@
 """前処理：各シリーズの DICOM を (Z, S, S) の uint8 ボリュームにして npz で保存する。
 
-保存先: <processed_root>/volumes_z{n_slices}_s{image_size}/<SeriesInstanceUID>.npz（キーは "vol"）
+保存先: <processed_root>/volumes_z{n_slices}_s{image_size}[_c{切り出し}]/<SeriesInstanceUID>.npz（キーは "vol"）
+volume.crop: [上, 下, 左, 右]（割合）を設定すると、各スライスを切り出してからリサイズする（フォルダ名に入る）。
 結果の一覧: 同じフォルダの index.csv（status=ok / error、元のスライス数、元の画像サイズ、エラー内容）
 
 全データが必要なので、通常は Kaggle の CPU Notebook で実行する（GPU の時間を使わない）:
@@ -20,7 +21,7 @@ import numpy as np
 
 from rsna_aneurysm.config import Config
 from rsna_aneurysm.dataio.tables import find_data_root, load_train
-from rsna_aneurysm.dataio.volume import load_volume
+from rsna_aneurysm.dataio.volume import Crop, load_volume
 
 DEFAULT_N_SLICES = 64
 DEFAULT_IMAGE_SIZE = 256
@@ -46,18 +47,35 @@ def volume_params(cfg: Config) -> tuple[int, int]:
     )
 
 
+def volume_crop(cfg: Config) -> Crop | None:
+    """volume.crop（[上, 下, 左, 右] の割合）。無ければ None（切り出さない）。"""
+    crop = (cfg.get("volume", {}) or {}).get("crop")
+    if crop is None:
+        return None
+    y0, y1, x0, x1 = (float(v) for v in crop)
+    if not (0 <= y0 < y1 <= 1 and 0 <= x0 < x1 <= 1):
+        raise ValueError(
+            f"volume.crop は 0 <= 上 < 下 <= 1、0 <= 左 < 右 <= 1 にしてください: {crop}"
+        )
+    return (y0, y1, x0, x1)
+
+
 def volume_dir(cfg: Config) -> Path:
     n_slices, image_size = volume_params(cfg)
-    return cfg.processed_root / f"volumes_z{n_slices}_s{image_size}"
+    name = f"volumes_z{n_slices}_s{image_size}"
+    crop = volume_crop(cfg)
+    if crop is not None:
+        name += "_c" + "-".join(f"{round(v * 100):d}" for v in crop)
+    return cfg.processed_root / name
 
 
-def preprocess_one(args: tuple[str, Path, Path, int, int]) -> dict:
-    uid, series_dir, out_path, n_slices, image_size = args
+def preprocess_one(args: tuple) -> dict:
+    uid, series_dir, out_path, n_slices, image_size, crop = args
     start = time.monotonic()
     row = {k: "" for k in INDEX_FIELDS}
     row["SeriesInstanceUID"] = uid
     try:
-        vol, info = load_volume(series_dir, n_slices=n_slices, image_size=image_size)
+        vol, info = load_volume(series_dir, n_slices=n_slices, image_size=image_size, crop=crop)
         tmp = out_path.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, vol=vol)
         tmp.replace(out_path)  # 途中で止まっても壊れた npz が残らないように
@@ -79,6 +97,7 @@ def run_preprocess(
 ) -> int:
     """前処理を実行し、失敗したシリーズの件数を返す。"""
     n_slices, image_size = volume_params(cfg)
+    crop = volume_crop(cfg)
     series_root = find_data_root(cfg) / "series"
     if not series_root.is_dir():
         raise FileNotFoundError(f"series フォルダがありません: {series_root}")
@@ -93,11 +112,11 @@ def run_preprocess(
         out_path = out_dir / f"{uid}.npz"
         if out_path.exists() and not overwrite:
             continue
-        tasks.append((uid, series_root / uid, out_path, n_slices, image_size))
+        tasks.append((uid, series_root / uid, out_path, n_slices, image_size, crop))
     print(
         f"対象 {len(uids)} シリーズ（処理 {len(tasks)}、既存のため飛ばす {len(uids) - len(tasks)}）"
     )
-    print(f"保存先: {out_dir}（{n_slices}スライス × {image_size}px）")
+    print(f"保存先: {out_dir}（{n_slices}スライス × {image_size}px、切り出し {crop}）")
 
     index_path = out_dir / "index.csv"
     new_file = not index_path.exists()

@@ -180,6 +180,20 @@ def resize_slices(slices: list[np.ndarray], size: int) -> np.ndarray:
     return out
 
 
+Crop = tuple[float, float, float, float]  # (上, 下, 左, 右) を画像の高さ・幅に対する割合で
+
+
+def crop_slice(s: np.ndarray, crop: Crop | None) -> np.ndarray:
+    """スライスの一部を割合で切り出す。crop=(y0, y1, x0, x1) は 0〜1（例：(0.12, 0.72, 0.2, 0.8)）。None ならそのまま。"""
+    if crop is None:
+        return s
+    y0, y1, x0, x1 = crop
+    h, w = s.shape
+    r0, r1 = round(y0 * h), max(round(y1 * h), round(y0 * h) + 1)
+    c0, c1 = round(x0 * w), max(round(x1 * w), round(x0 * w) + 1)
+    return s[r0:r1, c0:c1]
+
+
 def normalize_uint8(vol: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.5) -> np.ndarray:
     """ボリューム全体のパーセンタイルで 0〜255 に正規化する（モダリティによらず同じ処理）。"""
     lo, hi = np.percentile(vol, [low_pct, high_pct])
@@ -192,11 +206,17 @@ def normalize_uint8(vol: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.
 
 
 def load_volume(
-    series_dir: Path, *, n_slices: int | None, image_size: int, n_workers: int = 1
+    series_dir: Path,
+    *,
+    n_slices: int | None,
+    image_size: int,
+    n_workers: int = 1,
+    crop: Crop | None = None,
 ) -> tuple[np.ndarray, dict]:
     """(Z, image_size, image_size) の uint8 ボリュームと、件数などの情報を返す。
 
     n_workers > 1 なら DICOM を並行に読む（推論用。結果は n_workers=1 と同じ）。
+    crop があれば、各スライスを割合で切り出してからリサイズ・正規化する（orig_h / orig_w は切り出す前の大きさ）。
     """
     frames, errors = list_frames(series_dir, n_workers=n_workers)
     if not frames:
@@ -210,5 +230,5 @@ def load_volume(
         "orig_h": int(slices[0].shape[0]),
         "orig_w": int(slices[0].shape[1]),
     }
-    vol = normalize_uint8(resize_slices(slices, image_size))
+    vol = normalize_uint8(resize_slices([crop_slice(x, crop) for x in slices], image_size))
     return vol, info

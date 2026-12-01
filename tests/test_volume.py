@@ -5,6 +5,7 @@ import pytest
 from dicom_fakes import write_multiframe, write_series, write_slice
 
 from rsna_aneurysm.dataio.volume import (
+    crop_slice,
     list_frames,
     load_volume,
     normalize_uint8,
@@ -118,3 +119,28 @@ def test_parallel_reading_gives_identical_results(tmp_path):
     v8, i8 = load_volume(d, n_slices=6, image_size=16, n_workers=8)
     np.testing.assert_array_equal(v1, v8)
     assert i1 == i8
+
+
+def test_crop_slice_by_fraction():
+    s = np.arange(100 * 50).reshape(100, 50)
+    out = crop_slice(s, (0.1, 0.7, 0.2, 0.8))
+    assert out.shape == (60, 30)
+    assert out[0, 0] == s[10, 10]
+    assert crop_slice(s, None) is s
+    assert crop_slice(s, (0.5, 0.5001, 0.0, 1.0)).shape == (1, 50)  # 最低1ピクセルは残す
+
+
+def test_load_volume_with_crop(tmp_path):
+    """切り出すと、その範囲だけが image_size に広がる。orig_h / orig_w は切り出す前の大きさ。"""
+    d = tmp_path / "s"
+    d.mkdir()
+    pixels = np.zeros((40, 40), np.uint16)
+    pixels[15:25, 15:25] = 1000  # 真ん中だけ明るい（全体の 1/16、切り出した範囲の 1/4）
+    for i in range(4):
+        write_slice(d / f"{i}.dcm", pixels, z=float(i), instance=None)
+    full, info = load_volume(d, n_slices=4, image_size=40)
+    cropped, info_c = load_volume(d, n_slices=4, image_size=40, crop=(0.25, 0.75, 0.25, 0.75))
+    assert cropped.shape == full.shape
+    assert (info_c["orig_h"], info_c["orig_w"]) == (40, 40) == (info["orig_h"], info["orig_w"])
+    assert abs((full == 255).mean() - 1 / 16) < 0.03
+    assert abs((cropped == 255).mean() - 1 / 4) < 0.05  # 切り出した範囲が画像全体に広がる

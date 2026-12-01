@@ -28,8 +28,8 @@ import numpy as np
 import pandas as pd
 
 from rsna_aneurysm.config import Config
-from rsna_aneurysm.dataio.volume import load_volume
-from rsna_aneurysm.preprocess import volume_params
+from rsna_aneurysm.dataio.volume import Crop, load_volume
+from rsna_aneurysm.preprocess import volume_crop, volume_params
 
 CHECKPOINT_PATTERN = "fold*.pt"
 
@@ -74,7 +74,15 @@ class Predictor:
     models は labels・prior（学習データの陽性率）・predict_volumes(vols) -> (B, L) を持つもの。
     """
 
-    def __init__(self, models: list, *, n_slices: int, image_size: int, n_workers: int = 8):
+    def __init__(
+        self,
+        models: list,
+        *,
+        n_slices: int,
+        image_size: int,
+        n_workers: int = 8,
+        crop: Crop | None = None,
+    ):
         if not models:
             raise ValueError("モデルが1つもありません")
         self.labels = list(models[0].labels)
@@ -84,6 +92,7 @@ class Predictor:
         self.models = models
         self.n_slices = n_slices
         self.image_size = image_size
+        self.crop = crop  # 学習の前処理と同じ切り出し（volume.crop）
         # DICOM を並行に読むスレッド数（ディスクの応答待ちを重ねる。結果は 1 と同じ）
         self.n_workers = n_workers
         # 読み込みに失敗したシリーズに返す値
@@ -102,7 +111,13 @@ class Predictor:
         print(f"重み {len(paths)} 個: {[str(p) for p in paths]}", flush=True)
         n_slices, image_size = volume_params(cfg)
         models = load_models(cfg, paths, device=device)
-        return cls(models, n_slices=n_slices, image_size=image_size, n_workers=n_workers)
+        return cls(
+            models,
+            n_slices=n_slices,
+            image_size=image_size,
+            n_workers=n_workers,
+            crop=volume_crop(cfg),
+        )
 
     def predict_volume(self, vol: np.ndarray) -> np.ndarray:
         """前処理済みの uint8 ボリューム (Z, H, W) 1つの確率 (L,)。"""
@@ -116,6 +131,7 @@ class Predictor:
                 n_slices=self.n_slices,
                 image_size=self.image_size,
                 n_workers=self.n_workers,
+                crop=self.crop,
             )
         except Exception as e:  # 1シリーズの失敗で全体を止めない（提出が失敗しないように）
             return self.prior.copy(), f"{type(e).__name__}: {e}"[:300]
