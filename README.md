@@ -3,7 +3,7 @@
 [RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection)（Kaggle 2025）の解法です。
 前処理・学習・推論を、`pip install` したあと、それぞれコマンド1つで実行できます。
 
-> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2）で、fold 0 のスコアは 0.744 です（詳しくは「結果」を参照）。
+> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2、頭部を切り出し）で、fold 0 のスコアは 0.753 です（詳しくは「結果」を参照）。
 
 ## タスクと評価
 
@@ -86,7 +86,7 @@ server.serve()
 GPU 2枚で学習するとき（`DataParallel`）、学習が進むにつれてメモリが増え続ける問題がありました（EfficientNet-B2 で 1エポック約 2.6GB）。
 原因は、`DataParallel` が forward のたびに作るスレッドごとに、glibc がメモリ置き場（arena）を作って断片化することでした。
 `DataParallel` を使うときは arena の数を 2 までに制限し、エポックごとに `malloc_trim` で OS に返すようにしています（学習の結果は変わりません）。
-CPU での再現では増えなくなることを確認済みで、GPU 2枚での確認はこれからです。それまでは、fold ごとに別のプロセスで学習するのが安全です（例：`rsna-aneurysm train --exp exp007 --folds 1`）。
+CPU での再現では増えなくなりましたが、GPU 2枚での学習ではまだ増え続けます（別の原因があり調査中）。fold ごとに別のプロセスで学習してください（例：`rsna-aneurysm train --exp exp007 --folds 1`）。
 
 ## 結果
 
@@ -101,7 +101,8 @@ fold 0 のスコア（評価指標は上の「タスクと評価」のとおり�
 | exp004 | 補助の損失で陽性の重みを 50 に | 0.709 |
 | exp005 | 左右反転（ラベルの左右も入れ替える） | 0.705 |
 | exp006 | 8エポック | 0.738（5fold CV 0.723） |
-| exp007 | EfficientNet-B2 | **0.744** |
+| exp007 | EfficientNet-B2 | 0.744 |
+| exp008 | 頭部のあたりを切り出してから 256px | **0.753** |
 
 方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
 
