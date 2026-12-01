@@ -73,7 +73,7 @@ class Predictor:
     models は labels・prior（学習データの陽性率）・predict_volumes(vols) -> (B, L) を持つもの。
     """
 
-    def __init__(self, models: list, *, n_slices: int, image_size: int):
+    def __init__(self, models: list, *, n_slices: int, image_size: int, n_workers: int = 8):
         if not models:
             raise ValueError("モデルが1つもありません")
         self.labels = list(models[0].labels)
@@ -83,17 +83,25 @@ class Predictor:
         self.models = models
         self.n_slices = n_slices
         self.image_size = image_size
+        # DICOM を並行に読むスレッド数（ディスクの応答待ちを重ねる。結果は 1 と同じ）
+        self.n_workers = n_workers
         # 読み込みに失敗したシリーズに返す値
         self.prior = np.mean([np.asarray(m.prior, dtype=np.float64) for m in models], axis=0)
 
     @classmethod
     def from_config(
-        cls, cfg: Config, checkpoints: list[str | Path] | None = None, *, device: str = "auto"
+        cls,
+        cfg: Config,
+        checkpoints: list[str | Path] | None = None,
+        *,
+        device: str = "auto",
+        n_workers: int = 8,
     ) -> Predictor:
         paths = find_checkpoints(cfg, checkpoints)
         print(f"重み {len(paths)} 個: {[str(p) for p in paths]}", flush=True)
         n_slices, image_size = volume_params(cfg)
-        return cls(load_models(cfg, paths, device=device), n_slices=n_slices, image_size=image_size)
+        models = load_models(cfg, paths, device=device)
+        return cls(models, n_slices=n_slices, image_size=image_size, n_workers=n_workers)
 
     def predict_volume(self, vol: np.ndarray) -> np.ndarray:
         """前処理済みの uint8 ボリューム (Z, H, W) 1つの確率 (L,)。"""
@@ -103,7 +111,10 @@ class Predictor:
         """(確率, エラー内容)。読めなかったら学習データの陽性率を返し、エラー内容を添える。"""
         try:
             vol, _ = load_volume(
-                Path(series_dir), n_slices=self.n_slices, image_size=self.image_size
+                Path(series_dir),
+                n_slices=self.n_slices,
+                image_size=self.image_size,
+                n_workers=self.n_workers,
             )
         except Exception as e:  # 1シリーズの失敗で全体を止めない（提出が失敗しないように）
             return self.prior.copy(), f"{type(e).__name__}: {e}"[:300]

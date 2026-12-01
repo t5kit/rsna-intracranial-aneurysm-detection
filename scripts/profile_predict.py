@@ -73,5 +73,38 @@ def main() -> None:
     print(f"ヘッダー 1ファイルあたり 平均 {per_file.mean() * 1000:.1f}ms")
 
 
+def compare_workers() -> None:
+    """並行に読む数ごとに load_volume の時間を測り、結果が 1 スレッドと同じかも確かめる（モデルは使わない）。
+
+    python scripts/profile_predict.py --workers <exp.yaml> <paths.yaml> [シリーズ数]
+    """
+    from rsna_aneurysm.dataio.volume import load_volume
+
+    exp, paths = sys.argv[2:4]
+    n = int(sys.argv[4]) if len(sys.argv) > 4 else 30
+    cfg = load_config(exp, paths=paths)
+    n_slices, size = volume_params(cfg)
+    root = find_data_root(cfg) / "series"
+    uids = load_train(cfg)[cfg.id_column].sample(n, random_state=1).tolist()
+    # ディスクのキャッシュの影響を減らすため、シリーズごとに並べ方を変え、1スレッドを最後にも測る
+    workers = [1, 4, 8, 16]
+    times = {w: [] for w in workers}
+    mismatch = 0
+    for uid in uids:
+        vols = {}
+        for w in workers[1:] + [1]:
+            t = time.perf_counter()
+            vols[w], _ = load_volume(root / uid, n_slices=n_slices, image_size=size, n_workers=w)
+            times[w].append(time.perf_counter() - t)
+        mismatch += int(any(not np.array_equal(vols[1], vols[w]) for w in workers[1:]))
+    print(f"{n} シリーズ（並行の数ごとの load_volume の時間）")
+    for w in workers:
+        v = np.array(times[w])
+        print(
+            f"  n_workers={w:<3} 平均 {v.mean():5.2f}秒  中央値 {np.median(v):5.2f}秒  最大 {v.max():5.2f}秒"
+        )
+    print(f"1スレッドと結果が違ったシリーズ: {mismatch} 件")
+
+
 if __name__ == "__main__":
-    main()
+    compare_workers() if sys.argv[1] == "--workers" else main()

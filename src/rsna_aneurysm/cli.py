@@ -144,7 +144,9 @@ def cmd_predict(args: argparse.Namespace) -> int:
     out = args.out or cfg.output_root / cfg.experiment_name / (
         "submission.csv" if args.fold is None else f"predict_fold{args.fold}.csv"
     )
-    predictor = Predictor.from_config(cfg, args.checkpoints, device=args.device)
+    predictor = Predictor.from_config(
+        cfg, args.checkpoints, device=args.device, n_workers=args.n_workers
+    )
     preds = run_predict(predictor, series_root, ids=ids, out=out, id_column=cfg.id_column)
     if truth is not None:
         from rsna_aneurysm.evaluation import per_label_auc, score
@@ -288,6 +290,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--limit", type=int, default=None, help="先頭の N シリーズだけ（お試し用）")
     p.add_argument("--device", default="auto", help="auto / cpu / cuda")
+    p.add_argument(
+        "--n-workers", type=int, default=8, help="DICOM を並行に読むスレッド数（結果は変わらない）"
+    )
     p.set_defaults(func=cmd_predict)
 
     p = sub.add_parser("tags", help="DICOMタグ（IDのみ）をCSVに書き出す")

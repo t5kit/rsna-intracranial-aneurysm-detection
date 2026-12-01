@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,46 +57,66 @@ def _per_frame_geometry(ds, i: int) -> tuple[np.ndarray | None, np.ndarray | Non
     return pos, ori
 
 
-def list_frames(series_dir: Path) -> tuple[list[Frame], list[str]]:
-    """ヘッダーだけを読んで Frame の一覧を作る。読めなかったファイルのエラーも返す。"""
+def _frames_from_file(path: Path) -> tuple[list[Frame], str | None]:
+    """1ファイルのヘッダーから Frame を作る。読めなければ ([], エラー内容)。"""
+    try:
+        ds = pydicom.dcmread(path, stop_before_pixels=True)
+    except Exception as e:  # 壊れたファイルは飛ばす
+        return [], f"{path.name}: {type(e).__name__}"
+    n_frames = int(getattr(ds, "NumberOfFrames", 1) or 1)
+    inst = getattr(ds, "InstanceNumber", None)
+    inst = int(inst) if inst not in (None, "") else None
+    sop = str(getattr(ds, "SOPInstanceUID", "")) or None
+    if n_frames == 1:
+        frame = Frame(
+            path=path,
+            frame_index=None,
+            position=_float_array(getattr(ds, "ImagePositionPatient", None), 3),
+            orientation=_float_array(getattr(ds, "ImageOrientationPatient", None), 6),
+            instance_number=inst,
+            sop_uid=sop,
+        )
+        return [frame], None
+    top_ori = _float_array(getattr(ds, "ImageOrientationPatient", None), 6)
+    frames = []
+    for i in range(n_frames):
+        pos, ori = _per_frame_geometry(ds, i)
+        frames.append(
+            Frame(
+                path=path,
+                frame_index=i,
+                position=pos,
+                orientation=ori if ori is not None else top_ori,
+                instance_number=i,
+                sop_uid=sop,
+            )
+        )
+    return frames, None
+
+
+def _map(fn, items: list, n_workers: int) -> list:
+    """items に fn を順番どおりに適用する。n_workers > 1 ならスレッドで並行に（結果の順番は同じ）。
+
+    ファイルの読み込みはディスクの応答待ちが長いので、スレッドで並べると速くなる。
+    """
+    if n_workers <= 1 or len(items) <= 1:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=min(n_workers, len(items))) as ex:
+        return list(ex.map(fn, items))
+
+
+def list_frames(series_dir: Path, *, n_workers: int = 1) -> tuple[list[Frame], list[str]]:
+    """ヘッダーだけを読んで Frame の一覧を作る。読めなかったファイルのエラーも返す。
+
+    n_workers > 1 ならファイルを並行に読む（結果は n_workers=1 と同じ）。
+    """
     files = sorted(p for p in Path(series_dir).iterdir() if p.suffix.lower() == ".dcm")
     frames: list[Frame] = []
     errors: list[str] = []
-    for path in files:
-        try:
-            ds = pydicom.dcmread(path, stop_before_pixels=True)
-        except Exception as e:  # 壊れたファイルは飛ばす
-            errors.append(f"{path.name}: {type(e).__name__}")
-            continue
-        n_frames = int(getattr(ds, "NumberOfFrames", 1) or 1)
-        inst = getattr(ds, "InstanceNumber", None)
-        inst = int(inst) if inst not in (None, "") else None
-        sop = str(getattr(ds, "SOPInstanceUID", "")) or None
-        if n_frames == 1:
-            frames.append(
-                Frame(
-                    path=path,
-                    frame_index=None,
-                    position=_float_array(getattr(ds, "ImagePositionPatient", None), 3),
-                    orientation=_float_array(getattr(ds, "ImageOrientationPatient", None), 6),
-                    instance_number=inst,
-                    sop_uid=sop,
-                )
-            )
-        else:
-            top_ori = _float_array(getattr(ds, "ImageOrientationPatient", None), 6)
-            for i in range(n_frames):
-                pos, ori = _per_frame_geometry(ds, i)
-                frames.append(
-                    Frame(
-                        path=path,
-                        frame_index=i,
-                        position=pos,
-                        orientation=ori if ori is not None else top_ori,
-                        instance_number=i,
-                        sop_uid=sop,
-                    )
-                )
+    for got, err in _map(_frames_from_file, files, n_workers):
+        frames += got
+        if err is not None:
+            errors.append(err)
     return frames, errors
 
 
@@ -132,14 +153,17 @@ def _to_float_image(ds, arr: np.ndarray) -> np.ndarray:
     return arr
 
 
-def read_frames(frames: list[Frame]) -> list[np.ndarray]:
-    """選んだ Frame の画素を読む（同じファイルは1回だけ読む）。"""
-    cache: dict[Path, tuple] = {}
+def _read_pixels(path: Path) -> tuple:
+    ds = pydicom.dcmread(path)
+    return ds, ds.pixel_array
+
+
+def read_frames(frames: list[Frame], *, n_workers: int = 1) -> list[np.ndarray]:
+    """選んだ Frame の画素を読む（同じファイルは1回だけ読む。n_workers > 1 なら並行に）。"""
+    paths = list(dict.fromkeys(f.path for f in frames))  # 順番を保って重複を除く
+    cache = dict(zip(paths, _map(_read_pixels, paths, n_workers), strict=True))
     out: list[np.ndarray] = []
     for f in frames:
-        if f.path not in cache:
-            ds = pydicom.dcmread(f.path)
-            cache[f.path] = (ds, ds.pixel_array)
         ds, pixels = cache[f.path]
         arr = pixels if f.frame_index is None else pixels[f.frame_index]
         out.append(_to_float_image(ds, arr))
@@ -168,15 +192,18 @@ def normalize_uint8(vol: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.
 
 
 def load_volume(
-    series_dir: Path, *, n_slices: int | None, image_size: int
+    series_dir: Path, *, n_slices: int | None, image_size: int, n_workers: int = 1
 ) -> tuple[np.ndarray, dict]:
-    """(Z, image_size, image_size) の uint8 ボリュームと、件数などの情報を返す。"""
-    frames, errors = list_frames(series_dir)
+    """(Z, image_size, image_size) の uint8 ボリュームと、件数などの情報を返す。
+
+    n_workers > 1 なら DICOM を並行に読む（推論用。結果は n_workers=1 と同じ）。
+    """
+    frames, errors = list_frames(series_dir, n_workers=n_workers)
     if not frames:
         raise ValueError(f"読めるスライスがありません（エラー {len(errors)} 件）")
     frames = sort_frames(frames)
     chosen = [frames[i] for i in select_indices(len(frames), n_slices)]
-    slices = read_frames(chosen)
+    slices = read_frames(chosen, n_workers=n_workers)
     info = {
         "n_frames": len(frames),
         "n_bad_files": len(errors),

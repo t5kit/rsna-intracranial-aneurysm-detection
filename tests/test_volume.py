@@ -96,3 +96,25 @@ def test_load_volume_empty_dir_raises(tmp_path):
     (tmp_path / "s").mkdir()
     with pytest.raises(ValueError):
         load_volume(tmp_path / "s", n_slices=4, image_size=32)
+
+
+def test_parallel_reading_gives_identical_results(tmp_path):
+    """スレッドで並行に読んでも、Frame の並び・エラー・ボリュームが1スレッドと同じ。"""
+    d = tmp_path / "s"
+    write_series(d, n=12, shape=(16, 20))
+    frames = np.stack([np.full((16, 20), v, np.uint16) for v in [300, 200, 250]])
+    write_multiframe(d / "mf.dcm", frames, zs=[100.0, 90.0, 95.0])
+    (d / "bad.dcm").write_bytes(b"not a dicom")
+
+    f1, e1 = list_frames(d)
+    f8, e8 = list_frames(d, n_workers=8)
+    assert e1 == e8 and len(e1) == 1
+    key = [(f.path, f.frame_index, f.instance_number) for f in f1]
+    assert key == [(f.path, f.frame_index, f.instance_number) for f in f8]
+    s1 = sort_frames(f1)
+    np.testing.assert_array_equal(read_frames(s1), read_frames(s1, n_workers=8))
+
+    v1, i1 = load_volume(d, n_slices=6, image_size=16)
+    v8, i8 = load_volume(d, n_slices=6, image_size=16, n_workers=8)
+    np.testing.assert_array_equal(v1, v8)
+    assert i1 == i8

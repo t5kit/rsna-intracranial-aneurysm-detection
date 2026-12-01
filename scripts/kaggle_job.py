@@ -281,6 +281,13 @@ JOBS: dict[str, Job] = {
         timeout_sec=3600,
         input_jobs=["train-exp007"],
     ),
+    "profile-workers": Job(
+        commands=[
+            ["python", "scripts/profile_predict.py", "--workers", EXP007, KAGGLE_PATHS[1], "30"]
+        ],
+        description="DICOM を並行に読む数ごとの時間と、結果が同じかを確かめる（30 シリーズ、CPU）",
+        timeout_sec=3600,
+    ),
     "submit-exp007-check": Job(
         commands=[],
         description="提出用ノートブックの確認（exp007 の重み、インターネットなし、CPU、評価用 API で数シリーズ）",
