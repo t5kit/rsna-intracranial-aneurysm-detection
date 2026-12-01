@@ -50,6 +50,8 @@ class VolumeDataset(Dataset):
 
     flip_prob > 0 なら、確率 flip_prob で患者の左右の軸（lr_axes、"w" / "h" / "z"）に沿って反転し、
     ラベル（シリーズとスライスの両方）の左右を swap の並びで入れ替える。軸が "" のシリーズは反転しない。
+    rotate_deg > 0 なら、確率 rotate_prob で面内（H, W）を ±rotate_deg 度の範囲でランダムに回転する
+    （全スライスで同じ角度。はみ出した所は 0。ラベルは変えない）。
     """
 
     def __init__(
@@ -61,6 +63,8 @@ class VolumeDataset(Dataset):
         flip_prob: float = 0.0,
         lr_axes: list[str] | None = None,
         swap: np.ndarray | None = None,
+        rotate_deg: float = 0.0,
+        rotate_prob: float = 0.5,
     ):
         self.paths = paths
         self.targets = targets
@@ -68,6 +72,8 @@ class VolumeDataset(Dataset):
         self.flip_prob = flip_prob
         self.lr_axes = lr_axes
         self.swap = swap
+        self.rotate_deg = rotate_deg
+        self.rotate_prob = rotate_prob
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -92,10 +98,23 @@ class VolumeDataset(Dataset):
                 st = st[:, self.swap]
                 if axis == "z":
                     st = st[::-1]
+        if self.rotate_deg > 0 and torch.rand(1).item() < self.rotate_prob:
+            angle = (torch.rand(1).item() * 2 - 1) * self.rotate_deg
+            vol = rotate_inplane(vol, angle)
         y = torch.from_numpy(np.ascontiguousarray(y))
         if self.slice_targets is None:
             return vol, y
         return vol, y, torch.from_numpy(np.ascontiguousarray(st)), torch.tensor(mask)
+
+
+def rotate_inplane(vol: torch.Tensor, angle_deg: float) -> torch.Tensor:
+    """(Z, H, W) の各スライスを、中心のまわりに angle_deg 度だけ同じように回転する（双線形、外側は 0）。"""
+    t = torch.tensor(angle_deg * np.pi / 180.0)
+    c, s = torch.cos(t).item(), torch.sin(t).item()
+    theta = torch.tensor([[[c, -s, 0.0], [s, c, 0.0]]], dtype=vol.dtype)
+    x = vol[None]  # (1, Z, H, W)：スライスをチャンネルとして扱う
+    grid = F.affine_grid(theta, list(x.shape), align_corners=False)
+    return F.grid_sample(x, grid, mode="bilinear", padding_mode="zeros", align_corners=False)[0]
 
 
 def slice_target(
@@ -254,6 +273,8 @@ class CNN25D:
         aux_radius: float = 1.0,
         aux_pos_weight: float = 1.0,
         flip_prob: float = 0.0,
+        rotate_deg: float = 0.0,
+        rotate_prob: float = 0.5,
         series_geometry: str | Path | None = None,
         localizer_slices: str | Path | None = None,
         presence_label: str | None = None,
@@ -279,6 +300,8 @@ class CNN25D:
         # 補助の正解は陽性のマスがごく少ない（64枚×14列のうち数マス）ので、陽性の重みを上げられる
         self.aux_pos_weight = float(aux_pos_weight)
         self.flip_prob = float(flip_prob)  # 左右反転のデータ拡張（学習のときだけ）
+        self.rotate_deg = float(rotate_deg)  # 面内の回転のデータ拡張（学習のときだけ）
+        self.rotate_prob = float(rotate_prob)
         self.series_geometry = Path(series_geometry) if series_geometry else None
         self.localizer_slices = Path(localizer_slices) if localizer_slices else None
         self.presence_label = presence_label  # 補助の正解で、部位と同じスライスを陽性にする列
@@ -436,6 +459,8 @@ class CNN25D:
                 lr_axes=[a for a, e in zip(all_axes, exists, strict=True) if e],
                 swap=lr_swap_index(labels),
             )
+        if self.rotate_deg > 0:
+            aug.update(rotate_deg=self.rotate_deg, rotate_prob=self.rotate_prob)
         loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets, **aug)
         aux_pw = torch.tensor(self.aux_pos_weight, device=self.device)
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)

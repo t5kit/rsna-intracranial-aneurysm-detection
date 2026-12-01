@@ -261,3 +261,32 @@ def test_flip_swaps_labels_along_lr_axis(tmp_path, axis, dim):
     # 軸が分からないシリーズは反転しない
     ds = VolumeDataset([tmp_path / "a.npz"], y, [st], flip_prob=1.0, lr_axes=[""], swap=swap)
     assert ds[0][1].tolist() == [1, 0, 1]
+
+
+def test_rotate_inplane():
+    from rsna_aneurysm.models.cnn25d import rotate_inplane
+
+    vol = torch.zeros(2, 9, 9)
+    vol[:, 4, 6:] = 1.0  # 中心から右に伸びる線
+    np.testing.assert_allclose(rotate_inplane(vol, 0.0).numpy(), vol.numpy(), atol=1e-6)
+    r = rotate_inplane(vol, 90.0)
+    assert r.shape == vol.shape
+    # 90度回すと縦の線になり、全スライスで同じ。どちら向きでも中心の列に乗る
+    assert r[0, :, 4].sum() > 2.5 and r[0, 4, 6:].sum() < 0.5
+    np.testing.assert_allclose(r[0].numpy(), r[1].numpy())
+
+
+def test_dataset_rotation_keeps_labels(tmp_path):
+    from rsna_aneurysm.models.cnn25d import VolumeDataset
+
+    vol = np.zeros((2, 16, 16), np.uint8)
+    vol[:, 8, 10:] = 255
+    np.savez_compressed(tmp_path / "a.npz", vol=vol)
+    y = np.array([[1, 0, 1]], np.float32)
+    ds = VolumeDataset([tmp_path / "a.npz"], y, rotate_deg=30.0, rotate_prob=1.0)
+    torch.manual_seed(0)
+    v, yy = ds[0]
+    assert v.shape == (2, 16, 16) and yy.tolist() == [1, 0, 1]
+    assert not np.allclose(v.numpy(), vol / 255.0)
+    ds0 = VolumeDataset([tmp_path / "a.npz"], y, rotate_deg=30.0, rotate_prob=0.0)
+    np.testing.assert_allclose(ds0[0][0].numpy(), vol / 255.0)

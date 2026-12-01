@@ -1,0 +1,37 @@
+# exp008 からの変更は1つ：面内の回転のデータ拡張（±25度、確率 0.5、全スライスで同じ角度）。
+# 4位の解法で回転 ±25° が CV +0.025。exp008 は epoch 6 以降に過学習していたので、拡張で抑えたい。
+# 前処理は exp008 と同じ（volumes_z64_s256_c12-74-18-82）。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp009_cnn25d_crop_rot25.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp009_cnn25d_crop_rot25
+  description: exp008 に、面内の回転（±25度、確率 0.5）のデータ拡張を足す
+
+volume:
+  n_slices: 64
+  image_size: 256
+  crop: [0.12, 0.74, 0.18, 0.82]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5

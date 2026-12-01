@@ -69,6 +69,7 @@ EXP005 = "configs/exp/exp005_cnn25d_flip.yaml"
 EXP006 = "configs/exp/exp006_cnn25d_flip_8ep.yaml"
 EXP007 = "configs/exp/exp007_cnn25d_b2.yaml"
 EXP008 = "configs/exp/exp008_cnn25d_b2_crop.yaml"
+EXP009 = "configs/exp/exp009_cnn25d_crop_rot25.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -227,6 +228,14 @@ JOBS: dict[str, Job] = {
     "train-exp008": Job(
         commands=_train(EXP008),
         description="exp008 の学習（exp007 ＋ 頭部の切り出し、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(3.5 * 3600),
+        input_jobs=["preprocess-crop", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp009": Job(
+        commands=_train(EXP009),
+        description="exp009 の学習（exp008 ＋ 面内の回転 ±25度、fold 0、GPU T4×2）",
         gpu=True,
         timeout_sec=int(3.5 * 3600),
         input_jobs=["preprocess-crop", "localize-slices", "series-geometry"],
