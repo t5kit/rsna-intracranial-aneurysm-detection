@@ -283,9 +283,9 @@ JOBS: dict[str, Job] = {
     ),
     "profile-workers": Job(
         commands=[
-            ["python", "scripts/profile_predict.py", "--workers", EXP007, KAGGLE_PATHS[1], "30"]
+            ["python", "scripts/profile_predict.py", "--workers", EXP007, KAGGLE_PATHS[1], "80"]
         ],
-        description="DICOM を並行に読む数ごとの時間と、結果が同じかを確かめる（30 シリーズ、CPU）",
+        description="DICOM を並行に読む数ごとの時間と、結果が同じかを確かめる（80 シリーズ、CPU）",
         timeout_sec=3600,
     ),
     "submit-exp007-check": Job(

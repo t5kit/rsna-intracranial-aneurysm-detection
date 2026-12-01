@@ -86,22 +86,24 @@ def compare_workers() -> None:
     n_slices, size = volume_params(cfg)
     root = find_data_root(cfg) / "series"
     uids = load_train(cfg)[cfg.id_column].sample(n, random_state=1).tolist()
-    # ディスクのキャッシュの影響を減らすため、シリーズごとに並べ方を変え、1スレッドを最後にも測る
+    # 本番では各ファイルを初めて読むので、シリーズごとに並行の数を1つだけ決めて1回だけ読む（キャッシュの影響を避ける）。
+    # シリーズごとにファイル数が違うので、1ファイルあたりの時間で比べる。結果の一致は、2回目（キャッシュ済み）に1スレッドで読んで確かめる
     workers = [1, 4, 8, 16]
-    times = {w: [] for w in workers}
+    per_file = {w: [] for w in workers}
     mismatch = 0
-    for uid in uids:
-        vols = {}
-        for w in workers[1:] + [1]:
-            t = time.perf_counter()
-            vols[w], _ = load_volume(root / uid, n_slices=n_slices, image_size=size, n_workers=w)
-            times[w].append(time.perf_counter() - t)
-        mismatch += int(any(not np.array_equal(vols[1], vols[w]) for w in workers[1:]))
-    print(f"{n} シリーズ（並行の数ごとの load_volume の時間）")
+    for i, uid in enumerate(uids):
+        w = workers[i % len(workers)]
+        n_files = sum(1 for p in (root / uid).iterdir() if p.suffix.lower() == ".dcm")
+        t = time.perf_counter()
+        vol, _ = load_volume(root / uid, n_slices=n_slices, image_size=size, n_workers=w)
+        per_file[w].append((time.perf_counter() - t) / n_files)
+        ref, _ = load_volume(root / uid, n_slices=n_slices, image_size=size, n_workers=1)
+        mismatch += int(not np.array_equal(ref, vol))
+    print(f"{n} シリーズ（初めて読むときの、1ファイルあたりの時間）")
     for w in workers:
-        v = np.array(times[w])
+        v = np.array(per_file[w]) * 1000
         print(
-            f"  n_workers={w:<3} 平均 {v.mean():5.2f}秒  中央値 {np.median(v):5.2f}秒  最大 {v.max():5.2f}秒"
+            f"  n_workers={w:<3} {len(v)} 件  平均 {v.mean():5.1f}ms  中央値 {np.median(v):5.1f}ms"
         )
     print(f"1スレッドと結果が違ったシリーズ: {mismatch} 件")
 
