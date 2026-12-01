@@ -241,6 +241,28 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-crop", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    "eval-tta-exp009": Job(
+        # train-exp009 の出力（outputs/exp009_cnn25d_crop_rot25/fold0.pt）と前処理済みのボリュームを入力にする
+        commands=[
+            [
+                "bash",
+                "-c",
+                "python scripts/eval_tta.py "
+                + EXP009
+                + " "
+                + KAGGLE_PATHS[1]
+                + " $(find /kaggle/input"
+                " -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp009_cnn25d_crop_rot25/fold0.pt'"
+                " -print | head -1) 0",
+            ]
+        ],
+        description="左右反転の TTA が効くか、fold 0 の検証データで確かめる（exp009 の重み、CPU）",
+        timeout_sec=6 * 3600,
+        input_jobs=["train-exp009", "preprocess-crop", "series-geometry"],
+        with_folds=True,
+    ),
     "diag-memory": Job(
         commands=[["python", "scripts/diag_memory.py", EXP006, KAGGLE_PATHS[1]]],
         description="メモリがたまる原因の診断（DataLoader だけを3エポック、CPU）",

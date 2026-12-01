@@ -290,3 +290,24 @@ def test_dataset_rotation_keeps_labels(tmp_path):
     assert not np.allclose(v.numpy(), vol / 255.0)
     ds0 = VolumeDataset([tmp_path / "a.npz"], y, rotate_deg=30.0, rotate_prob=0.0)
     np.testing.assert_allclose(ds0[0][0].numpy(), vol / 255.0)
+
+
+def test_predict_volumes_flip_tta(tmp_path, labels):
+    from rsna_aneurysm.models.cnn25d import CNN25D, lr_swap_index
+
+    torch.manual_seed(0)
+    model = CNN25D(volume_dir=tmp_path, backbone="resnet18", pretrained=False, device="cpu")
+    model.labels = list(labels)
+    model.net = Net25D("resnet18", len(labels), pretrained=False, pooling="max").eval()
+    rng = np.random.default_rng(0)
+    vols = rng.integers(0, 256, (4, 4, 32, 32), dtype=np.uint8)
+    axes = ["w", "h", "z", ""]
+    plain = model.predict_volumes(vols)
+    tta = model.predict_volumes(vols, lr_axes=axes)
+    swap = lr_swap_index(model.labels)
+    for i, dim in enumerate([2, 1, 0]):  # (Z, H, W) の次元
+        flipped = model.predict_volumes(np.ascontiguousarray(np.flip(vols[i : i + 1], dim + 1)))
+        np.testing.assert_allclose(tta[i], (plain[i] + flipped[0][swap]) / 2, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(tta[3], plain[3])  # 軸が不明なら反転しない
+    with pytest.raises(ValueError):
+        model.predict_volumes(vols, lr_axes=["w"])

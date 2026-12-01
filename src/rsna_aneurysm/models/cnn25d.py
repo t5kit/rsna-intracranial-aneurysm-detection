@@ -543,21 +543,45 @@ class CNN25D:
             return torch.sigmoid(self.net(x.to(self.device)).float()).cpu().numpy()
 
     @torch.no_grad()
-    def predict_volumes(self, vols: np.ndarray) -> np.ndarray:
-        """前処理と同じ形の uint8 ボリューム (B, Z, H, W) から確率 (B, L) を返す（DICOM から直接の推論用）。"""
+    def predict_volumes(self, vols: np.ndarray, lr_axes: list[str] | None = None) -> np.ndarray:
+        """前処理と同じ形の uint8 ボリューム (B, Z, H, W) から確率 (B, L) を返す（DICOM から直接の推論用）。
+
+        lr_axes（シリーズごとの左右の軸 "w" / "h" / "z"、不明は ""）を渡すと左右反転の TTA をする：
+        反転したボリュームでも予測し、ラベルの左右を入れ替えて元の予測と平均する。軸が不明なシリーズはそのまま。
+        """
         if self.net is None:
             raise RuntimeError("先に fit するか load してください")
         vols = np.asarray(vols)
         if vols.ndim != 4:
             raise ValueError(f"(B, Z, H, W) の配列が必要です: {vols.shape}")
+        if lr_axes is not None and len(lr_axes) != len(vols):
+            raise ValueError(
+                f"lr_axes の数がボリュームの数と違います: {len(lr_axes)} != {len(vols)}"
+            )
         self.net.eval()
         x = torch.from_numpy(vols.astype(np.float32) / 255.0)  # VolumeDataset と同じ変換
-        return np.concatenate(
+        out = np.concatenate(
             [
                 self._predict_batch(x[i : i + self.batch_size])
                 for i in range(0, len(x), self.batch_size)
             ]
         )
+        if lr_axes is None:
+            return out
+        swap = lr_swap_index(self.labels)
+        for axis, dim in FLIP_DIM.items():
+            idx = [i for i, a in enumerate(lr_axes) if a == axis]
+            if not idx:
+                continue
+            xf = x[idx].flip(dim + 1)  # +1 はバッチの次元の分
+            flipped = np.concatenate(
+                [
+                    self._predict_batch(xf[i : i + self.batch_size])
+                    for i in range(0, len(xf), self.batch_size)
+                ]
+            )
+            out[idx] = (out[idx] + flipped[:, swap]) / 2
+        return out
 
     @classmethod
     def load(cls, path: str | Path, *, device: str = "auto", batch_size: int = 4) -> CNN25D:
