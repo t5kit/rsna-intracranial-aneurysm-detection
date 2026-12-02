@@ -319,6 +319,30 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    **{
+        f"train-exp009-f{''.join(ks)}": Job(
+            # fold ごとに別プロセス（メモリが fold をまたいでたまらないように）。2つのノートブックに分けて並行に回す。
+            # oof.csv は毎回上書きされるので、fold ごとの名前でコピーして残す
+            commands=[
+                cmd
+                for k in ks
+                for cmd in (
+                    [*_train(EXP009)[0], "--folds", k],
+                    [
+                        "cp",
+                        "/kaggle/working/outputs/exp009_cnn25d_crop_rot25/oof.csv",
+                        f"/kaggle/working/oof_exp009_fold{k}.csv",
+                    ],
+                )
+            ],
+            description=f"exp009 の fold {'・'.join(ks)}（fold ごとに別プロセス、GPU T4×2）",
+            gpu=True,
+            timeout_sec=int(4.5 * 3600),  # 1 fold 約100分 × 2
+            input_jobs=["preprocess-crop", "localize-slices", "series-geometry"],
+            with_folds=True,
+        )
+        for ks in (("1", "2"), ("3", "4"))
+    },
     "predict-check-exp007": Job(
         # train-exp007 の出力（outputs/exp007_cnn25d_b2/fold0.pt）を入力にする。
         # コンペのデータの下は大きいので find で飛ばす
@@ -438,6 +462,15 @@ JOBS: dict[str, Job] = {
         internet=False,
         timeout_sec=3600,
         input_jobs=["train-exp009"],
+        submit_exp=EXP009,
+    ),
+    "submit-exp009-5fold": Job(
+        commands=[],
+        description="提出用ノートブック（exp009 の 5 fold の重みの平均・左右反転の TTA、インターネットなし、GPU T4）。提出は人間の許可を取ってから",
+        gpu=True,
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=["train-exp009", "train-exp009-f12", "train-exp009-f34"],
         submit_exp=EXP009,
     ),
     **{
