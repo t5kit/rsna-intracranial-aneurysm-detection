@@ -59,6 +59,9 @@ class Job:
     with_folds: bool = False  # 手元の folds.csv を埋め込む（非公開 Notebook にだけ送る）
     # 提出用ノートブック：この実験の重み（input_jobs の出力の fold*.pt）で評価用 API のサーバーを立てる
     submit_exp: str | None = None
+    # 時間切れの原因を調べる提出用：推論をせず陽性率だけを返す。"rmtree" は毎回 /kaggle/shared を消す（今と同じ）、
+    # "keep" は消さない
+    submit_diag: str = ""
 
 
 KAGGLE_PATHS = ["--paths", "configs/paths/kaggle.yaml"]
@@ -398,6 +401,20 @@ JOBS: dict[str, Job] = {
         input_jobs=["train-exp007"],
         submit_exp=EXP007,
     ),
+    **{
+        f"submit-diag-{d}": Job(
+            commands=[],
+            description="時間切れの原因の診断用の提出（推論なし・陽性率だけ、/kaggle/shared を"
+            + ("毎回消す" if d == "rmtree" else "消さない")
+            + "、CPU）",
+            internet=False,
+            timeout_sec=3600,
+            input_jobs=["train-exp007"],
+            submit_exp=EXP007,
+            submit_diag=d,
+        )
+        for d in ("rmtree", "keep")
+    },
 }
 FOLDS_CSV = REPO_ROOT / "data" / "processed" / "folds.csv"
 
@@ -551,6 +568,11 @@ def make_predictor():
 
 # 時間の上限：1シリーズ 60秒、全体 7.5時間（超えたら陽性率を返し、実行時間の制限を必ず守る）
 fn = kaggle_predict_fn(make_predictor, series_timeout=60, total_budget=7.5 * 3600)
+DIAG = "{diag}"
+if DIAG:  # 診断用：全体の上限 0秒で、全シリーズを推論せず陽性率で返す（上限を超えた後と同じ流れ）
+    fn = kaggle_predict_fn(
+        make_predictor, shared_dir="/kaggle/shared" if DIAG == "rmtree" else None, total_budget=0
+    )
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 
 if os.getenv("KAGGLE_IS_COMPETITION_RERUN"):
@@ -623,7 +645,12 @@ def build(job_name: str) -> Path:
             "experiment"
         ]["name"]
         runner = SUBMIT_TEMPLATE.format(
-            job=job_name, payload=payload, exp=job.submit_exp, ckpt_dir=exp_name, n_local=5
+            job=job_name,
+            payload=payload,
+            exp=job.submit_exp,
+            ckpt_dir=exp_name,
+            n_local=5,
+            diag=job.submit_diag,
         )
     else:
         runner = RUNNER_TEMPLATE.format(
