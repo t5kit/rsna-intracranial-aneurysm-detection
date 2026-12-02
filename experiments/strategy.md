@@ -204,6 +204,9 @@
     → LB の 0.62〜0.65 とほぼ同じ。モデルの問題ではない
   - 対策：kaggle_predict_fn に columns を足し、提出では submission_columns(cfg)（13部位 → Aneurysm Present）の順で返す。
     提出用ノートブックの確認で、列の順番が公式と同じかを assert する
+- **提出 59261417（2026-12-03、exp009 fold0 ＋ TTA、列の順番を修正、GPU）：Public 0.69376 / Private 0.73686**（採点 50分）
+  - 列のずれを直して +0.076（Public）/ +0.088（Private）。CV（fold 0）0.7707 との差は Private で −0.034、Public で −0.077
+  - Public は件数が少なくぶれやすいので、Private を主に見る。上位の 2.5D（4〜6位）は Private 0.84〜0.85 で、まだ差は大きい
 - DICOM から直接の推論（TTA つき）の確認（2026-12-02、predict-check-exp009、Kaggle CPU）：**fold 0：0.77073**（npz での 0.7707 と一致）。Present 0.7895。870 シリーズで 4.4時間
 - 推論の時間（2026-12-01、Kaggle CPU、profile-predict）：1シリーズ平均 12.9秒 = モデル 7.9秒（61%）＋ヘッダー 3.7秒（28%）＋画素 1.1秒 ＋リサイズ・正規化 0.3秒。
   ファイル数は中央値 202、最大 816。GPU ならモデルはほぼ消え、ヘッダーの読み込みが残りの約7割になる

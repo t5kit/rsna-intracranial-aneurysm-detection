@@ -3,7 +3,7 @@
 [RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection)（Kaggle 2025）の解法です。
 前処理・学習・推論を、`pip install` したあと、それぞれコマンド1つで実行できます。
 
-> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2、頭部を切り出し）で、fold 0 のスコアは 0.753 です（詳しくは「結果」を参照）。
+> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2、頭部を切り出し、回転の拡張、左右反転の TTA）で、fold 0 のスコアは 0.771、Kaggle の Private LB は 0.737 です（詳しくは「結果」を参照）。
 
 ## タスクと評価
 
@@ -103,7 +103,10 @@ fold 0 のスコア（評価指標は上の「タスクと評価」のとおり�
 | exp006 | 8エポック | 0.738（5fold CV 0.723） |
 | exp007 | EfficientNet-B2 | 0.744 |
 | exp008 | 頭部のあたりを切り出してから 256px | 0.753 |
-| exp009 | 画像の面内で回転（±25°、半分の確率） | **0.762** |
+| exp009 | 画像の面内で回転（±25°、半分の確率） | 0.762 |
+| exp009 ＋ TTA | 推論で左右反転の TTA（学習はそのまま） | **0.771** |
+
+Kaggle への提出（コンペ終了後の Late Submission、fold 0 の重み1つ）：exp009 ＋ TTA で **Public 0.694 / Private 0.737**。
 
 方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
 
