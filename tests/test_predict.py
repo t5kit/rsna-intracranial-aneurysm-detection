@@ -239,3 +239,39 @@ def test_predictor_tta_from_config(labels):
     cfg = load_config("configs/exp/exp009_cnn25d_crop_rot25.yaml")
     assert bool((cfg.get("predict") or {}).get("tta_flip", False)) is True
     assert P([FakeModel(labels)], n_slices=4, image_size=8).tta_flip is False
+
+
+OFFICIAL_ORDER = [  # 公式の gateway（rsna_gateway.py の LABEL_COLS）と train.csv の列の順番
+    "Left Infraclinoid Internal Carotid Artery",
+    "Right Infraclinoid Internal Carotid Artery",
+    "Left Supraclinoid Internal Carotid Artery",
+    "Right Supraclinoid Internal Carotid Artery",
+    "Left Middle Cerebral Artery",
+    "Right Middle Cerebral Artery",
+    "Anterior Communicating Artery",
+    "Left Anterior Cerebral Artery",
+    "Right Anterior Cerebral Artery",
+    "Left Posterior Communicating Artery",
+    "Right Posterior Communicating Artery",
+    "Basilar Tip",
+    "Other Posterior Circulation",
+    "Aneurysm Present",
+]
+
+
+def test_submission_columns_match_official_order():
+    from rsna_aneurysm.predict import submission_columns
+
+    assert submission_columns(load_config()) == OFFICIAL_ORDER
+
+
+def test_kaggle_predict_fn_reorders_columns(tmp_path, labels):
+    """公式の評価指標は列を位置で突き合わせるので、指定した順番で返す。"""
+    write_series(tmp_path / "s", n=5)
+    model = FakeModel(labels)
+    model.predict_volumes = lambda vols: np.arange(len(labels), dtype=float)[None]  # 列ごとに違う値
+    fn = kaggle_predict_fn(Predictor([model], n_slices=4, image_size=8), columns=OFFICIAL_ORDER)
+    out = fn(str(tmp_path / "s"))
+    assert list(out.columns) == OFFICIAL_ORDER
+    for c in OFFICIAL_ORDER:  # 値は名前どおりに付いたまま
+        assert out[c].iloc[0] == labels.index(c)

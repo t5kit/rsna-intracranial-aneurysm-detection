@@ -589,7 +589,7 @@ sys.path.insert(0, comp_dir)
 import kaggle_evaluation.rsna_inference_server  # noqa: E402
 
 from rsna_aneurysm.config import load_config  # noqa: E402
-from rsna_aneurysm.predict import Predictor, kaggle_predict_fn  # noqa: E402
+from rsna_aneurysm.predict import Predictor, kaggle_predict_fn, submission_columns  # noqa: E402
 
 os.chdir(WORK)  # configs/base.yaml を相対パスで読むため
 cfg = load_config(EXP, paths="configs/paths/kaggle.yaml")
@@ -606,11 +606,14 @@ def make_predictor():
 
 
 # 時間の上限：1シリーズ 60秒、全体 7.5時間（超えたら陽性率を返し、実行時間の制限を必ず守る）
-fn = kaggle_predict_fn(make_predictor, series_timeout=60, total_budget=7.5 * 3600)
+# 列の順番は公式と同じにする（公式の評価指標は列を位置で突き合わせる）
+COLUMNS = submission_columns(cfg)
+fn = kaggle_predict_fn(make_predictor, series_timeout=60, total_budget=7.5 * 3600, columns=COLUMNS)
 DIAG = "{diag}"
 if DIAG:  # 診断用：全体の上限 0秒で、全シリーズを推論せず陽性率で返す（上限を超えた後と同じ流れ）
     fn = kaggle_predict_fn(
-        make_predictor, shared_dir="/kaggle/shared" if DIAG == "rmtree" else None, total_budget=0
+        make_predictor, shared_dir="/kaggle/shared" if DIAG == "rmtree" else None, total_budget=0,
+        columns=COLUMNS,
     )
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 
@@ -627,6 +630,8 @@ else:
     server.run_local_gateway((test_csv, os.path.join(comp_dir, "series")))
     sub = pd.read_parquet("/kaggle/working/submission.parquet")
     print("submission.parquet:", sub.shape, list(sub.columns))
+    assert list(sub.columns) == ["SeriesInstanceUID", *COLUMNS], "提出の列の順番が公式と違います"
+    print("列の順番: 公式と同じ（13部位 → Aneurysm Present）")
     print(sub.drop(columns="SeriesInstanceUID").describe().loc[["min", "max"]].round(3).to_string())
     print("時間の上限で飛ばした件数:", fn.state)
 '''

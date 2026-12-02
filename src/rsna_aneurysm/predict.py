@@ -190,6 +190,11 @@ def run_predict(
     return preds
 
 
+def submission_columns(cfg: Config) -> list[str]:
+    """提出の列の順番（train.csv・公式の gateway と同じ：13部位 → Aneurysm Present）。"""
+    return [*cfg.location_labels, cfg.presence_label]
+
+
 def kaggle_predict_fn(
     predictor: Predictor | Callable[[], Predictor],
     *,
@@ -197,6 +202,7 @@ def kaggle_predict_fn(
     series_timeout: float | None = 60.0,
     total_budget: float | None = 7.5 * 3600,
     clock: Callable[[], float] = time.monotonic,
+    columns: list[str] | None = None,
 ):
     """Kaggle の評価用 API（kaggle_evaluation.rsna_inference_server）に渡す関数を作る。
 
@@ -209,6 +215,10 @@ def kaggle_predict_fn(
 
     サーバーの起動前に時間のかかる処理をすると起動時間の制限にかかるので、predictor の代わりに
     Predictor を作る関数を渡すと、最初のシリーズが来たときに1回だけ作る（重みの読み込みを遅らせる）。
+
+    columns：返す表の列の順番。**公式の評価指標は列を名前ではなく位置で突き合わせる**ので、
+    提出では submission_columns(cfg)（train.csv と同じ「13部位 → Aneurysm Present」）を必ず渡す。
+    None ならモデルのラベルの順（Aneurysm Present が先頭）のまま。提出 59250593 はこれで列が1つずれ、0.62 になった
 
     実行時間の制限を必ず守るため、時間の上限を2つ付ける（超えたら学習データの陽性率を返す）:
       series_timeout：1シリーズの推論（読み込み＋モデル）の秒数。重みの読み込みは含まない
@@ -256,7 +266,10 @@ def kaggle_predict_fn(
         finally:
             if shared_dir is not None:
                 shutil.rmtree(shared_dir, ignore_errors=True)
-        return pd.DataFrame([probs], columns=p.labels)
+        out = pd.DataFrame([probs], columns=p.labels)
+        return out if columns is None else out[columns]
 
+    if columns is not None and len(set(columns)) != len(columns):
+        raise ValueError(f"columns に重複があります: {columns}")
     predict.state = state  # 確認用（上限で飛ばした件数）
     return predict
