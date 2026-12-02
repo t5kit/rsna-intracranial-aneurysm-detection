@@ -35,3 +35,7 @@ model:
     flip_prob: 0.5
     rotate_deg: 25
     rotate_prob: 0.5
+
+# 推論のときだけの設定（学習には影響しない）。左右反転の TTA は fold 0 で 0.7612 → 0.7707（eval-tta-exp009、2026-12-02）
+predict:
+  tta_flip: true

@@ -340,6 +340,28 @@ JOBS: dict[str, Job] = {
         input_jobs=["train-exp007"],
         with_folds=True,
     ),
+    "predict-check-exp009": Job(
+        # DICOM から直接の推論（左右反転の TTA つき）で、fold 0 のスコアが eval-tta-exp009 の 0.7707 と同じか確かめる
+        commands=[
+            [
+                "bash",
+                "-c",
+                "python -m rsna_aneurysm.cli predict --exp "
+                + EXP009
+                + " "
+                + " ".join(KAGGLE_PATHS)
+                + " --fold 0 --device cpu --checkpoints $(find /kaggle/input"
+                " -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp009_cnn25d_crop_rot25/fold0.pt'"
+                " -print | head -1)",
+            ]
+        ],
+        description="DICOM から直接の推論（TTA つき）で fold 0 のスコアを確かめる（exp009 の重み、CPU）",
+        timeout_sec=8 * 3600,
+        input_jobs=["train-exp009"],
+        with_folds=True,
+    ),
     "profile-predict": Job(
         commands=[
             [

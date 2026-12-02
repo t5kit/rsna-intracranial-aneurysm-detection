@@ -203,3 +203,31 @@ def test_predictor_applies_crop(tmp_path, labels):
     s = pred.predict_series(tmp_path / "s")
     vol, _ = load_volume(tmp_path / "s", n_slices=4, image_size=8, crop=crop)
     np.testing.assert_allclose(s.iloc[0], vol.mean() / 255.0)
+
+
+class TTAModel(FakeModel):
+    """lr_axes を受け取れるモデル。受け取った軸を記録する。"""
+
+    def __init__(self, labels):
+        super().__init__(labels)
+        self.axes = []
+
+    def predict_volumes(self, vols, lr_axes=None):
+        self.axes.append(lr_axes)
+        return super().predict_volumes(vols)
+
+
+@pytest.mark.parametrize("tta", [False, True])
+def test_predictor_passes_lr_axis_only_with_tta(tmp_path, labels, tta):
+    write_series(tmp_path / "s", n=5)
+    model = TTAModel(labels)
+    Predictor([model], n_slices=4, image_size=8, tta_flip=tta).predict_series(tmp_path / "s")
+    assert model.axes == ([["w"]] if tta else [None])  # 偽の DICOM は軸位断なので左右は横方向
+
+
+def test_predictor_tta_from_config(labels):
+    from rsna_aneurysm.predict import Predictor as P
+
+    cfg = load_config("configs/exp/exp009_cnn25d_crop_rot25.yaml")
+    assert bool((cfg.get("predict") or {}).get("tta_flip", False)) is True
+    assert P([FakeModel(labels)], n_slices=4, image_size=8).tta_flip is False

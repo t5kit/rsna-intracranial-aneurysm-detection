@@ -82,6 +82,7 @@ class Predictor:
         image_size: int,
         n_workers: int = 8,
         crop: Crop | None = None,
+        tta_flip: bool = False,
     ):
         if not models:
             raise ValueError("モデルが1つもありません")
@@ -93,6 +94,8 @@ class Predictor:
         self.n_slices = n_slices
         self.image_size = image_size
         self.crop = crop  # 学習の前処理と同じ切り出し（volume.crop）
+        # 左右反転の TTA（反転しても予測し、ラベルの左右を入れ替えて平均。左右の軸が不明なシリーズはしない）
+        self.tta_flip = tta_flip
         # DICOM を並行に読むスレッド数（ディスクの応答待ちを重ねる。結果は 1 と同じ）
         self.n_workers = n_workers
         # 読み込みに失敗したシリーズに返す値
@@ -117,16 +120,21 @@ class Predictor:
             image_size=image_size,
             n_workers=n_workers,
             crop=volume_crop(cfg),
+            tta_flip=bool((cfg.get("predict") or {}).get("tta_flip", False)),
         )
 
-    def predict_volume(self, vol: np.ndarray) -> np.ndarray:
-        """前処理済みの uint8 ボリューム (Z, H, W) 1つの確率 (L,)。"""
-        return np.mean([m.predict_volumes(vol[None])[0] for m in self.models], axis=0)
+    def predict_volume(self, vol: np.ndarray, lr_axis: str = "") -> np.ndarray:
+        """前処理済みの uint8 ボリューム (Z, H, W) 1つの確率 (L,)。lr_axis は左右反転の TTA で使う。"""
+        if self.tta_flip:
+            preds = [m.predict_volumes(vol[None], lr_axes=[lr_axis])[0] for m in self.models]
+        else:
+            preds = [m.predict_volumes(vol[None])[0] for m in self.models]
+        return np.mean(preds, axis=0)
 
     def predict_series_status(self, series_dir: Path) -> tuple[np.ndarray, str]:
         """(確率, エラー内容)。読めなかったら学習データの陽性率を返し、エラー内容を添える。"""
         try:
-            vol, _ = load_volume(
+            vol, info = load_volume(
                 Path(series_dir),
                 n_slices=self.n_slices,
                 image_size=self.image_size,
@@ -135,7 +143,7 @@ class Predictor:
             )
         except Exception as e:  # 1シリーズの失敗で全体を止めない（提出が失敗しないように）
             return self.prior.copy(), f"{type(e).__name__}: {e}"[:300]
-        return self.predict_volume(vol), ""
+        return self.predict_volume(vol, info["lr_axis"]), ""
 
     def predict_series(self, series_dir: Path) -> pd.Series:
         """1シリーズ分の DICOM フォルダから、ラベルごとの確率を返す。"""

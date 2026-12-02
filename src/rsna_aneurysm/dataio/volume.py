@@ -120,6 +120,20 @@ def list_frames(series_dir: Path, *, n_workers: int = 1) -> tuple[list[Frame], l
     return frames, errors
 
 
+def series_lr_axis(frames: list[Frame]) -> str:
+    """患者の左右がボリュームのどの軸か（"w" / "h" / "z"、不明は ""）。左右反転の TTA で使う。
+
+    series_geometry.csv（学習のときの左右反転）と同じく、ファイル名の順で最初に向きが読めたものを使う。
+    """
+    from rsna_aneurysm.geometry import (
+        lr_axis_from_orientation,  # geometry がこのモジュールを読むので遅らせる
+    )
+
+    ordered = sorted(frames, key=lambda f: (str(f.path), f.frame_index or 0))
+    ori = next((f.orientation for f in ordered if f.orientation is not None), None)
+    return lr_axis_from_orientation(ori)[0]
+
+
 def sort_frames(frames: list[Frame]) -> list[Frame]:
     """スライスの位置順に並べる。"""
     if not frames:
@@ -229,6 +243,7 @@ def load_volume(
         "n_bad_files": len(errors),
         "orig_h": int(slices[0].shape[0]),
         "orig_w": int(slices[0].shape[1]),
+        "lr_axis": series_lr_axis(frames),
     }
     vol = normalize_uint8(resize_slices([crop_slice(x, crop) for x in slices], image_size))
     return vol, info

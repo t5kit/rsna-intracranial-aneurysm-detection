@@ -79,6 +79,7 @@ def preprocess_one(args: tuple) -> dict:
         tmp = out_path.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, vol=vol)
         tmp.replace(out_path)  # 途中で止まっても壊れた npz が残らないように
+        info.pop("lr_axis", None)  # 前処理の一覧の列は変えない（左右の軸は series_geometry.csv にある）
         row.update(status="ok", **{k: str(v) for k, v in info.items()})
         # 中身の確認用の数字（画像そのものではなく、容量と明るさの要約だけ）
         row.update(

@@ -144,3 +144,11 @@ def test_load_volume_with_crop(tmp_path):
     assert (info_c["orig_h"], info_c["orig_w"]) == (40, 40) == (info["orig_h"], info["orig_w"])
     assert abs((full == 255).mean() - 1 / 16) < 0.03
     assert abs((cropped == 255).mean() - 1 / 4) < 0.05  # 切り出した範囲が画像全体に広がる
+
+
+def test_load_volume_reports_lr_axis(tmp_path):
+    from rsna_aneurysm.dataio.volume import load_volume
+
+    write_series(tmp_path / "s", n=5)
+    _, info = load_volume(tmp_path / "s", n_slices=4, image_size=8)
+    assert info["lr_axis"] == "w"  # 軸位断：患者の左右は画像の横方向
