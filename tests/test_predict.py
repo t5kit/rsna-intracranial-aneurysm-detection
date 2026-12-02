@@ -105,6 +105,14 @@ def test_kaggle_predict_fn_returns_one_row_and_cleans_shared(tmp_path, labels):
     assert not shared.exists()
 
 
+def test_kaggle_predict_fn_keeps_shared_by_default(tmp_path, labels):
+    """既定では作業フォルダを消さない（毎回消すと本番で時間切れになったため）。"""
+    write_series(tmp_path / "s", n=5)
+    fn = kaggle_predict_fn(Predictor([FakeModel(labels)], n_slices=4, image_size=8))
+    fn(str(tmp_path / "s"))
+    assert (tmp_path / "s").exists()
+
+
 def test_cli_predict_fold_scores_against_truth(synthetic_data, labels, monkeypatch, capsys):
     """--fold で train の1 fold を DICOM から推論し、正解と比べたスコアを出す。"""
     monkeypatch.setitem(models.MODELS, "fake", FakeModel)

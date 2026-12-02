@@ -193,7 +193,7 @@ def run_predict(
 def kaggle_predict_fn(
     predictor: Predictor | Callable[[], Predictor],
     *,
-    shared_dir: str | Path | None = "/kaggle/shared",
+    shared_dir: str | Path | None = None,
     series_timeout: float | None = 60.0,
     total_budget: float | None = 7.5 * 3600,
     clock: Callable[[], float] = time.monotonic,
@@ -202,7 +202,10 @@ def kaggle_predict_fn(
 
     API（rsna_gateway.py）はシリーズのフォルダのパスを1つずつ渡し、ラベル名の列の1行の表を受け取る
     （列は名前で扱われ、SeriesInstanceUID の列は API が付ける）。1シリーズの制限は 30分。
-    shared_dir は API がシリーズのファイルを置く作業フォルダで、毎回消す（公式のデモと同じ）。
+    shared_dir を渡すと、API がシリーズのファイルを置く作業フォルダ（/kaggle/shared）を毎回消す（公式のデモと同じ）。
+    既定では消さない：毎回消すと本番では時間切れになった。推論なしの診断用の提出で、消すほう（59232197）は
+    5時間以上かかり、消さないほう（59232199）は 10分以内に終わった（2026-12-02）。本番ではファイルが mount で
+    置かれて消えずに溜まり、毎回の rmtree が溜まった分を全部たどるため、と考えている。
 
     サーバーの起動前に時間のかかる処理をすると起動時間の制限にかかるので、predictor の代わりに
     Predictor を作る関数を渡すと、最初のシリーズが来たときに1回だけ作る（重みの読み込みを遅らせる）。
