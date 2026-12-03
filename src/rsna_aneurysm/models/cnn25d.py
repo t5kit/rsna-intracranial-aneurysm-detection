@@ -222,6 +222,26 @@ def limit_malloc_arenas(n: int = 2) -> bool:
         return False
 
 
+def available_memory_gb() -> float | None:
+    """空きメモリ（/proc/meminfo の MemAvailable、GB）。Linux 以外は None。"""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1024**2
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def should_stop_for_memory(prev_free: float | None, free: float | None, margin_gb: float) -> bool:
+    """次のエポックでも今回と同じだけ空きが減ると、空きが margin_gb を下回るなら True。margin_gb が 0 なら使わない。"""
+    if margin_gb <= 0 or prev_free is None or free is None:
+        return False
+    drop = max(prev_free - free, 0.0)
+    return free - drop < margin_gb
+
+
 def memory_info() -> str:
     """Linux なら空きメモリと、このプロセスのメモリの内訳（GB）。Kaggle で強制終了の原因を調べるため。
 
@@ -278,6 +298,7 @@ class CNN25D:
         series_geometry: str | Path | None = None,
         localizer_slices: str | Path | None = None,
         presence_label: str | None = None,
+        stop_free_gb: float = 0.0,
     ):
         self.volume_dir = Path(volume_dir)
         self.id_column = id_column
@@ -306,6 +327,9 @@ class CNN25D:
         self.localizer_slices = Path(localizer_slices) if localizer_slices else None
         self.presence_label = presence_label  # 補助の正解で、部位と同じスライスを陽性にする列
         self.history: list[dict] = []  # エポックごとの学習・検証の記録
+        # メモリの安全装置（0 なら使わない）。学習中はメモリが 1エポックごとに増える（原因は未解明）。
+        # 次のエポックで同じだけ減ると空きがこの GB を下回りそうなら、強制終了される前に学習を止めて、そこまでの重みを使う
+        self.stop_free_gb = float(stop_free_gb)
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = torch.device(device)
@@ -468,6 +492,7 @@ class CNN25D:
             opt, max_lr=self.lr, total_steps=max(1, self.epochs * len(loader)), pct_start=0.1
         )
         scaler = torch.amp.GradScaler(enabled=self.amp and self.device.type == "cuda")
+        prev_free = available_memory_gb()
         for epoch in range(self.epochs):
             net.train()
             start, total, total_aux, n = time.monotonic(), 0.0, 0.0, 0
@@ -517,6 +542,19 @@ class CNN25D:
             if freed is not None:
                 mem += f"、断片化から返した分 {freed:.1f}GB"
             print(msg + f"（{rec['seconds']:.0f}秒{'、' + mem if mem else ''}）", flush=True)
+            free = available_memory_gb()
+            if (
+                should_stop_for_memory(prev_free, free, self.stop_free_gb)
+                and epoch + 1 < self.epochs
+            ):
+                rec["stopped_for_memory"] = True
+                print(
+                    f"  メモリの空きが足りなくなりそうなので、{epoch + 1} エポックで学習を止めます"
+                    f"（空き {free:.1f}GB、1エポックで {prev_free - free:.1f}GB 減った）",
+                    flush=True,
+                )
+                break
+            prev_free = free
         return self
 
     @torch.no_grad()

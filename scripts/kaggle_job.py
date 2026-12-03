@@ -74,6 +74,7 @@ EXP006 = "configs/exp/exp006_cnn25d_flip_8ep.yaml"
 EXP007 = "configs/exp/exp007_cnn25d_b2.yaml"
 EXP008 = "configs/exp/exp008_cnn25d_b2_crop.yaml"
 EXP009 = "configs/exp/exp009_cnn25d_crop_rot25.yaml"
+EXP010 = "configs/exp/exp010_cnn25d_z96.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -243,6 +244,31 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=int(3.5 * 3600),
         input_jobs=["preprocess-crop", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "preprocess-z96": Job(
+        commands=[
+            [
+                "python",
+                "-m",
+                "rsna_aneurysm.cli",
+                "preprocess",
+                "--exp",
+                EXP010,
+                *KAGGLE_PATHS,
+                "--n-jobs",
+                "4",
+            ]
+        ],
+        description="前処理（全シリーズ、96スライス、頭部の切り出し、256px。exp010 用、CPU）",
+        timeout_sec=12 * 3600,
+    ),
+    "train-exp010": Job(
+        commands=_train(EXP010),
+        description="exp010 の学習（exp009 のスライスを 96 枚に、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(4.5 * 3600),  # exp009 の約1.5倍（1エポック約18分 × 8）
+        input_jobs=["preprocess-z96", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
     "eval-tta-exp009": Job(

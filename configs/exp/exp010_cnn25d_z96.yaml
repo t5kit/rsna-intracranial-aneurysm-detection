@@ -1,0 +1,43 @@
+# exp009 からの変更は1つ：スライスの数 64 → 96（小さな動脈瘤を間引きで見落とさないように）。
+# 前処理は volumes_z96_s256_c12-74-18-82（preprocess-z96）。
+# stop_free_gb はメモリが足りなくなりそうなら途中で学習を止める安全装置（止まらなければ結果は変わらない）。
+# スライスが増えると、学習中のメモリの増え方も大きくなりそうなため。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp010_cnn25d_z96.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp010_cnn25d_z96
+  description: exp009 のスライスの数を 64 から 96 に増やす
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop: [0.12, 0.74, 0.18, 0.82]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    stop_free_gb: 3
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true

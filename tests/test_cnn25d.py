@@ -311,3 +311,12 @@ def test_predict_volumes_flip_tta(tmp_path, labels):
     np.testing.assert_allclose(tta[3], plain[3])  # 軸が不明なら反転しない
     with pytest.raises(ValueError):
         model.predict_volumes(vols, lr_axes=["w"])
+
+
+def test_should_stop_for_memory():
+    from rsna_aneurysm.models.cnn25d import should_stop_for_memory
+
+    assert not should_stop_for_memory(20.0, 17.0, 0.0)  # 0 なら使わない
+    assert not should_stop_for_memory(20.0, 17.0, 3.0)  # 次も 3GB 減って 14GB、まだ余裕
+    assert should_stop_for_memory(9.0, 5.0, 3.0)  # 次も 4GB 減ると 1GB
+    assert not should_stop_for_memory(None, 5.0, 3.0)  # 測れないときは止めない
