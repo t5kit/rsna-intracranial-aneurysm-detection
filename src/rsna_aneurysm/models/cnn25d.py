@@ -134,6 +134,10 @@ def slice_target(
     return out
 
 
+POOLINGS = ("max", "mean", "attention", "gru")
+GRU_HIDDEN = 256
+
+
 class Net25D(nn.Module):
     def __init__(
         self, backbone: str, n_labels: int, *, pretrained: bool, pooling: str, aux: bool = False
@@ -146,11 +150,16 @@ class Net25D(nn.Module):
         self.register_buffer("mean", torch.tensor(mean).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(std).view(1, 3, 1, 1), persistent=False)
         n_feat = self.encoder.num_features
-        if pooling not in ("max", "mean", "attention"):
-            raise ValueError(f"未知の pooling: {pooling}（max / mean / attention）")
+        if pooling not in POOLINGS:
+            raise ValueError(f"未知の pooling: {pooling}（{' / '.join(POOLINGS)}）")
         self.pooling = pooling
         if pooling == "attention":
             self.attn = nn.Sequential(nn.Linear(n_feat, 128), nn.Tanh(), nn.Linear(128, 1))
+        if pooling == "gru":
+            # スライスの並び（上下の前後関係）を読む双方向 GRU。その出力を最大値でまとめる（6位の解法の形）。
+            # スライスごとの補助ヘッドも GRU の出力（前後のスライスを見た特徴）から出す
+            self.seq = nn.GRU(n_feat, GRU_HIDDEN, batch_first=True, bidirectional=True)
+            n_feat = 2 * GRU_HIDDEN
         self.head = nn.Linear(n_feat, n_labels)
         # スライスごとの補助ヘッド（aux のときだけ作る。無いときの重みの形は exp001 と同じ）
         self.slice_head = nn.Linear(n_feat, n_labels) if aux else None
@@ -166,7 +175,11 @@ class Net25D(nn.Module):
         b, z = x.shape[:2]
         stack = self.to_25d(x).flatten(0, 1)  # (B*Z, 3, H, W)
         feats = self.encoder((stack - self.mean) / self.std).view(b, z, -1)
-        if self.pooling == "max":
+        if self.pooling == "gru":
+            self.seq.flatten_parameters()  # DataParallel で重みが連続でなくなるのを直す（結果は同じ）
+            feats, _ = self.seq(feats.float())
+            pooled = feats.amax(dim=1)
+        elif self.pooling == "max":
             pooled = feats.amax(dim=1)
         elif self.pooling == "mean":
             pooled = feats.mean(dim=1)

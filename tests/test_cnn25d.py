@@ -24,10 +24,26 @@ def test_to_25d_uses_neighbors_and_pads_edges():
     assert out[0, :, :, 0, 0].tolist() == [[0, 0, 1], [0, 1, 2], [1, 2, 2]]
 
 
-@pytest.mark.parametrize("pooling", ["max", "mean", "attention"])
+@pytest.mark.parametrize("pooling", ["max", "mean", "attention", "gru"])
 def test_forward_shape(pooling):
     net = Net25D("resnet18", 14, pretrained=False, pooling=pooling)
     assert net(torch.rand(2, 4, 32, 32)).shape == (2, 14)
+
+
+def test_gru_pooling_slice_logits():
+    """gru のとき、スライスごとの補助ヘッドも GRU の出力（前後のスライスを見た特徴）から出る。"""
+    net = Net25D("resnet18", 14, pretrained=False, pooling="gru", aux=True).eval()
+    x = torch.rand(2, 5, 32, 32)
+    logits, per_slice = net(x, with_slices=True)
+    assert logits.shape == (2, 14) and per_slice.shape == (2, 5, 14)
+    assert net.slice_head.in_features == 2 * net.seq.hidden_size
+    # 最初のスライスだけ変えると、前後を読むので他のスライスの出力も変わる
+    x2 = x.clone()
+    x2[:, 0] = 0
+    with torch.no_grad():
+        _, a = net(x, with_slices=True)
+        _, b = net(x2, with_slices=True)
+    assert not torch.allclose(a[:, -1], b[:, -1])
 
 
 def test_unknown_pooling_raises():
@@ -35,8 +51,9 @@ def test_unknown_pooling_raises():
         Net25D("resnet18", 14, pretrained=False, pooling="median")
 
 
-def test_split_preprocessed_train_end_to_end(synthetic_data, labels):
-    """偽の npz ボリューム → split → fold 0 だけ学習 → OOF とスコアと重みが出る。"""
+@pytest.mark.parametrize("pooling", ["max", "gru"])
+def test_split_preprocessed_train_end_to_end(synthetic_data, labels, pooling):
+    """偽の npz ボリューム → split → fold 0 だけ学習 → OOF とスコアと重みが出る（gru も保存・読み込みできる）。"""
     df = pd.read_csv(synthetic_data / "raw" / "train.csv")
     vol_dir = synthetic_data / "processed" / "volumes_z4_s32"
     vol_dir.mkdir(parents=True)
@@ -56,6 +73,7 @@ def test_split_preprocessed_train_end_to_end(synthetic_data, labels):
                     "params": {
                         "backbone": "resnet18",
                         "pretrained": False,
+                        "pooling": pooling,
                         "epochs": 1,
                         "batch_size": 16,
                         "num_workers": 0,
