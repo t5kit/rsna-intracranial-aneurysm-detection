@@ -299,6 +299,7 @@ class CNN25D:
         localizer_slices: str | Path | None = None,
         presence_label: str | None = None,
         stop_free_gb: float = 0.0,
+        grad_checkpointing: bool = False,
     ):
         self.volume_dir = Path(volume_dir)
         self.id_column = id_column
@@ -330,6 +331,9 @@ class CNN25D:
         # メモリの安全装置（0 なら使わない）。学習中はメモリが 1エポックごとに増える（原因は未解明）。
         # 次のエポックで同じだけ減ると空きがこの GB を下回りそうなら、強制終了される前に学習を止めて、そこまでの重みを使う
         self.stop_free_gb = float(stop_free_gb)
+        # GPU のメモリ節約（学習のときだけ）。途中の計算結果を捨てて逆伝播のときに計算し直す。
+        # 計算は同じで遅くなるだけ（BatchNorm の移動平均だけは計算し直しのときにもう一度更新される）
+        self.grad_checkpointing = bool(grad_checkpointing)
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = torch.device(device)
@@ -469,6 +473,8 @@ class CNN25D:
         net = Net25D(
             self.backbone, len(labels), pretrained=self.pretrained, pooling=self.pooling, aux=aux
         )
+        if self.grad_checkpointing:
+            net.encoder.set_grad_checkpointing(True)
         net = net.to(self.device)
         if self.device.type == "cuda" and torch.cuda.device_count() > 1:
             limit_malloc_arenas()  # DataParallel のスレッドでメモリが断片化して増えるのを防ぐ

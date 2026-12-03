@@ -320,3 +320,21 @@ def test_should_stop_for_memory():
     assert not should_stop_for_memory(20.0, 17.0, 3.0)  # 次も 3GB 減って 14GB、まだ余裕
     assert should_stop_for_memory(9.0, 5.0, 3.0)  # 次も 4GB 減ると 1GB
     assert not should_stop_for_memory(None, 5.0, 3.0)  # 測れないときは止めない
+
+
+def test_grad_checkpointing_same_gradients():
+    """勾配チェックポイントを使っても、出力と勾配は同じ（メモリを節約するだけ）。"""
+    torch.manual_seed(0)
+    x = torch.rand(1, 4, 32, 32)
+    grads = []
+    for ckpt in (False, True):
+        torch.manual_seed(0)
+        net = Net25D("efficientnet_b0", 3, pretrained=False, pooling="max")
+        net.eval()  # BatchNorm の移動平均の二重更新と drop の影響を外して比べる
+        if ckpt:
+            net.encoder.set_grad_checkpointing(True)
+        net(x).sum().backward()
+        grads.append(net.head.weight.grad.clone())
+        grads.append(next(net.encoder.parameters()).grad.clone())
+    assert torch.allclose(grads[0], grads[2], atol=1e-5)
+    assert torch.allclose(grads[1], grads[3], atol=1e-5)

@@ -264,10 +264,11 @@ JOBS: dict[str, Job] = {
         timeout_sec=12 * 3600,
     ),
     "train-exp010": Job(
-        commands=_train(EXP010),
+        # 勾配チェックポイントを初めて使うので、先にモデルのテストを通してから学習する
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP010)],
         description="exp010 の学習（exp009 のスライスを 96 枚に、fold 0、GPU T4×2）",
         gpu=True,
-        timeout_sec=int(4.5 * 3600),  # exp009 の約1.5倍（1エポック約18分 × 8）
+        timeout_sec=int(6 * 3600),  # exp009 の約1.5倍 ＋ 勾配チェックポイントで約3割遅くなる分
         input_jobs=["preprocess-z96", "localize-slices", "series-geometry"],
         with_folds=True,
     ),

@@ -2,6 +2,8 @@
 # 前処理は volumes_z96_s256_c12-74-18-82（preprocess-z96）。
 # stop_free_gb はメモリが足りなくなりそうなら途中で学習を止める安全装置（止まらなければ結果は変わらない）。
 # スライスが増えると、学習中のメモリの増え方も大きくなりそうなため。
+# grad_checkpointing は GPU のメモリ節約。96 枚だと T4（約 14.5GB）に載らなかった（1回目は開始直後に CUDA OOM）。
+# 計算は同じで遅くなるだけなので、batch_size を下げるより exp009 と比べやすい。
 #
 # 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
 #   rsna-aneurysm train --exp configs/exp/exp010_cnn25d_z96.yaml --paths configs/paths/kaggle.yaml
@@ -37,6 +39,7 @@ model:
     rotate_deg: 25
     rotate_prob: 0.5
     stop_free_gb: 3
+    grad_checkpointing: true
 
 # 推論のときだけの設定（学習には影響しない）
 predict:
