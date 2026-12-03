@@ -150,7 +150,26 @@ def test_slice_target_maps_original_index_to_selected_slices():
     assert t[:, 0].tolist() == [0, 0, 1, 1]
 
 
-def test_aux_slice_loss_and_valid_history(synthetic_data, labels):
+def test_slice_target_gaussian():
+    from rsna_aneurysm.models.cnn25d import slice_target
+
+    # 元 21 枚 → 11 枚（間隔 2）。元の 10 番目は選んだ後の 5 番目。σ=1 枚
+    t = slice_target([(10, 0)], n_frames=21, n_slices=11, n_labels=2, radius=1, sigma=1.0)
+    col = t[:, 0]
+    assert col[5] == 1.0 and t[:, 1].sum() == 0
+    np.testing.assert_allclose(col[[4, 6]], np.exp(-0.5), rtol=1e-6)
+    np.testing.assert_allclose(col[[3, 7]], np.exp(-2.0), rtol=1e-6)
+    assert col[[0, 1, 9, 10]].sum() == 0  # 3σ より遠い
+    # 選んだスライスの間にあるとき：いちばん近いスライスは 1。2 つ重なると大きいほう
+    t = slice_target([(9, 0), (11, 0)], n_frames=21, n_slices=11, n_labels=1, radius=1, sigma=1.0)
+    assert t[4, 0] == 1.0 and t[5, 0] == 1.0 and t.max() == 1.0
+    # sigma=0 は今までどおり
+    box = slice_target([(10, 0)], n_frames=21, n_slices=11, n_labels=1, radius=1)
+    assert box[:, 0].tolist() == [0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0]
+
+
+@pytest.mark.parametrize("aux_sigma", [0.0, 1.5])
+def test_aux_slice_loss_and_valid_history(synthetic_data, labels, aux_sigma):
     """localizer の対応表を使う補助の損失と、エポックごとの検証の記録。"""
     df = pd.read_csv(synthetic_data / "raw" / "train.csv")
     vol_dir = synthetic_data / "processed" / "volumes_z4_s32"
@@ -192,6 +211,7 @@ def test_aux_slice_loss_and_valid_history(synthetic_data, labels):
         "device": "cpu",
         "aux_slice_weight": 1.0,
         "aux_pos_weight": 50.0,
+        "aux_sigma": aux_sigma,
         "flip_prob": 0.5,
     }
     exp.write_text(

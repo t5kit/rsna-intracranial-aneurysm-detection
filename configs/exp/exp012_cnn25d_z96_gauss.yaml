@@ -1,0 +1,44 @@
+# exp010 からの変更は1つ：スライスごとの補助の正解を、半径1枚の 0/1 から、なめらかなガウス（σ=1.5 枚、3σ で 0）に変える。
+# 根拠：1・2・7位は位置の正解をガウスや球のなめらかな教師にしていた。96 枚だと 1枚 約2mm、動脈瘤は数mm なので σ=1.5 枚。
+# 前処理は exp010 と同じ volumes_z96_s256_c12-74-18-82（preprocess-z96）。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp012_cnn25d_z96_gauss.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp012_cnn25d_z96_gauss
+  description: exp010 の補助の正解を半径1の0/1からガウス（σ=1.5枚）に変える
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop: [0.12, 0.74, 0.18, 0.82]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true

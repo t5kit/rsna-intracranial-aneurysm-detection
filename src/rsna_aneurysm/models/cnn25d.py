@@ -118,19 +118,36 @@ def rotate_inplane(vol: torch.Tensor, angle_deg: float) -> torch.Tensor:
 
 
 def slice_target(
-    hits: list[tuple[int, int]], n_frames: int, n_slices: int, n_labels: int, radius: float
+    hits: list[tuple[int, int]],
+    n_frames: int,
+    n_slices: int,
+    n_labels: int,
+    radius: float,
+    sigma: float = 0.0,
 ) -> np.ndarray:
     """localizer の（元のスライス番号, ラベル列）から、選んだ n_slices 枚ごとの正解 (Z, L) を作る。
 
-    前処理と同じ select_indices で「選んだ各スライスが元の何番目か」を出し、
-    元の番号の差が (radius + 0.5) × 選ぶ間隔 以内（最低でも 0.5、つまり同じスライス）を陽性にする。
+    前処理と同じ select_indices で「選んだ各スライスが元の何番目か」を出す。
+    sigma = 0（既定）：元の番号の差が (radius + 0.5) × 選ぶ間隔 以内（最低でも 0.5、つまり同じスライス）を 1 にする。
+    sigma > 0：選んだ後のスライスの枚数で測った距離 d から exp(-d²/2σ²) のなめらかな正解にする（1・2・7位の形）。
+    いちばん近いスライスは 1、3σ より遠いものは 0。複数あるときは大きいほう。radius は使わない。
     """
     sel = select_indices(n_frames, n_slices)
     step = (n_frames - 1) / (n_slices - 1) if n_slices > 1 else 1.0
-    tol = max((radius + 0.5) * step, 0.5)
     out = np.zeros((n_slices, n_labels), np.float32)
     for orig_idx, col in hits:
-        out[np.abs(sel - orig_idx) <= tol, col] = 1.0
+        dist = np.abs(sel - orig_idx)
+        if sigma > 0:
+            d = dist / max(
+                step, 1.0
+            )  # 選んだ後のスライスの枚数で測る（元が少なく重複するときは元の枚数）
+            g = np.exp(-0.5 * (d / sigma) ** 2)
+            g[d > 3 * sigma] = 0.0
+            g[dist == dist.min()] = 1.0
+            out[:, col] = np.maximum(out[:, col], g)
+        else:
+            tol = max((radius + 0.5) * step, 0.5)
+            out[dist <= tol, col] = 1.0
     return out
 
 
@@ -305,6 +322,7 @@ class CNN25D:
         aux_slice_weight: float = 0.0,
         aux_radius: float = 1.0,
         aux_pos_weight: float = 1.0,
+        aux_sigma: float = 0.0,
         flip_prob: float = 0.0,
         rotate_deg: float = 0.0,
         rotate_prob: float = 0.5,
@@ -334,6 +352,8 @@ class CNN25D:
         self.aux_radius = float(aux_radius)
         # 補助の正解は陽性のマスがごく少ない（64枚×14列のうち数マス）ので、陽性の重みを上げられる
         self.aux_pos_weight = float(aux_pos_weight)
+        # 補助の正解をなめらかにする幅（選んだ後のスライスの枚数）。0 なら今までどおり半径 aux_radius の 0/1
+        self.aux_sigma = float(aux_sigma)
         self.flip_prob = float(flip_prob)  # 左右反転のデータ拡張（学習のときだけ）
         self.rotate_deg = float(rotate_deg)  # 面内の回転のデータ拡張（学習のときだけ）
         self.rotate_prob = float(rotate_prob)
@@ -404,7 +424,14 @@ class CNN25D:
         for uid, pos in zip(df[self.id_column], positive, strict=True):
             if uid in hits:
                 out.append(
-                    slice_target(hits[uid], n_frames[uid], n_slices, len(labels), self.aux_radius)
+                    slice_target(
+                        hits[uid],
+                        n_frames[uid],
+                        n_slices,
+                        len(labels),
+                        self.aux_radius,
+                        sigma=self.aux_sigma,
+                    )
                 )
             elif pos:
                 out.append(None)
