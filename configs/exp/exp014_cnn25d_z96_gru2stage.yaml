@@ -1,0 +1,55 @@
+# exp013 からの変更は1つ：2段階の GRU（④）。
+#   1段目：exp013 で学習した encoder（fold0.pt）をそのまま読み込み、固定する（BatchNorm も固定）
+#   2段目：スライス方向の双方向 GRU ＋ max と、頭の部分だけを学習する
+# 根拠：exp011（GRU を最初から一緒に学習）は 0.757 で効かなかった。encoder が育つ前の GRU が邪魔をした可能性があるので、
+#   育った encoder の上で GRU だけを学習する（6位・8位・11位はスライス方向のシーケンスモデルで改善）。
+# 入力：train-exp013 の出力の exp013_cnn25d_z96_gauss_aug/fold0.pt（ジョブが /kaggle/working/stage1/ にリンクを作る）。fold 0 だけ（同じ fold の重みなのでリークしない）
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp014_cnn25d_z96_gru2stage.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp014_cnn25d_z96_gru2stage
+  description: exp013 の encoder を固定して、双方向 GRU と頭だけを学習する（2段階）
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop: [0.12, 0.74, 0.18, 0.82]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: gru
+    init_encoder_from: "/kaggle/working/stage1/fold0.pt"
+    freeze_encoder: true
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    scale_range: 0.15
+    shift_frac: 0.08
+    affine_prob: 0.5
+    contrast: 0.2
+    brightness: 0.1
+    intensity_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true

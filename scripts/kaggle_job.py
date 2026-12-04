@@ -78,6 +78,7 @@ EXP010 = "configs/exp/exp010_cnn25d_z96.yaml"
 EXP011 = "configs/exp/exp011_cnn25d_z96_gru.yaml"
 EXP012 = "configs/exp/exp012_cnn25d_z96_gauss.yaml"
 EXP013 = "configs/exp/exp013_cnn25d_z96_gauss_aug.yaml"
+EXP014 = "configs/exp/exp014_cnn25d_z96_gru2stage.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -298,6 +299,26 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=int(5 * 3600),  # exp012 は 165分
         input_jobs=["preprocess-z96", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp014": Job(
+        commands=[
+            ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
+            # 1段目の重みを探して決まった場所にリンクする（コンペのデータの下は大きいので潜らない）
+            [
+                "bash",
+                "-c",
+                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp013_cnn25d_z96_gauss_aug/fold0.pt' -print | head -1);"
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+            ],
+            *_train(EXP014),
+        ],
+        description="exp014 の学習（exp013 の encoder を固定し、GRU と頭だけを学習、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(4 * 3600),  # encoder の逆伝播がないので exp013（165分）より短いはず
+        input_jobs=["preprocess-z96", "localize-slices", "series-geometry", "train-exp013"],
         with_folds=True,
     ),
     "audit-series": Job(
