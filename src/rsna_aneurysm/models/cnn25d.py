@@ -680,7 +680,6 @@ class CNN25D:
                             slice_logits.float(), st, reduction="none", pos_weight=aux_pw
                         ).mean(dim=(1, 2))
                         aux_loss = (per * mask).sum() / mask.sum().clamp(min=1.0)
-                        total_aux += aux_loss.item() * len(x)
                         loss = loss + self.aux_slice_weight * aux_loss
                     else:
                         loss = F.binary_cross_entropy_with_logits(net(x).float(), y)
@@ -688,6 +687,8 @@ class CNN25D:
                     n_skipped += 1
                     sched.step()
                     continue
+                if aux:  # 飛ばしたバッチは平均に入れない（入れると表示が nan になる）
+                    total_aux += aux_loss.item() * len(x)
                 scaler.scale(loss).backward()
                 scaler.step(opt)
                 scaler.update()
