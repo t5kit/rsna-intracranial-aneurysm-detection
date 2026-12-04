@@ -79,6 +79,7 @@ EXP011 = "configs/exp/exp011_cnn25d_z96_gru.yaml"
 EXP012 = "configs/exp/exp012_cnn25d_z96_gauss.yaml"
 EXP013 = "configs/exp/exp013_cnn25d_z96_gauss_aug.yaml"
 EXP014 = "configs/exp/exp014_cnn25d_z96_gru2stage.yaml"
+EXP015 = "configs/exp/exp015_cnn25d_z96_headcrop.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -319,6 +320,31 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=int(4 * 3600),  # encoder の逆伝播がないので exp013（165分）より短いはず
         input_jobs=["preprocess-z96", "localize-slices", "series-geometry", "train-exp013"],
+        with_folds=True,
+    ),
+    "preprocess-z96-head": Job(
+        commands=[
+            [
+                "python",
+                "-m",
+                "rsna_aneurysm.cli",
+                "preprocess",
+                "--exp",
+                EXP015,
+                *KAGGLE_PATHS,
+                "--n-jobs",
+                "4",
+            ]
+        ],
+        description="前処理（全シリーズ、96スライス、シリーズごとの頭の外枠で切り出し、256px。exp015 用、CPU）",
+        timeout_sec=12 * 3600,
+    ),
+    "train-exp015": Job(
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP015)],
+        description="exp015 の学習（exp013 の切り出しを頭の外枠に、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(5 * 3600),  # exp013 は 165分
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
     "audit-series": Job(

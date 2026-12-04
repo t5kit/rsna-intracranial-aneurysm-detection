@@ -208,6 +208,60 @@ def crop_slice(s: np.ndarray, crop: Crop | None) -> np.ndarray:
     return s[r0:r1, c0:c1]
 
 
+FULL: Crop = (0.0, 1.0, 0.0, 1.0)
+CROP_MODES = ("image", "head")
+
+
+def head_bbox(
+    slices: list[np.ndarray],
+    *,
+    grid: int = 128,
+    rel_thresh: float = 0.15,
+    min_frac: float = 0.2,
+) -> Crop:
+    """シリーズの頭（写っている物体）の外枠を、画像の高さ・幅に対する割合 (上, 下, 左, 右) で返す。
+
+    選んだスライスを grid×grid に縮めて最大値投影（MIP）し、明るさの下位 1% と上位 0.5% の間の
+    rel_thresh の高さで 2 値にする。細い物（寝台など）を開く処理で消し、一番大きなかたまりの外枠をとる。
+    見つからない・小さすぎる（どちらかの辺が min_frac 未満）ときは画像全体（FULL）を返す。
+    """
+    small = resize_slices(slices, grid)
+    mip = small.max(axis=0)
+    lo, hi = np.percentile(mip, [1.0, 99.5])
+    if hi <= lo:
+        return FULL
+    mask = mip > lo + rel_thresh * (hi - lo)
+    mask = ndimage.binary_opening(mask, iterations=2)
+    labels, n = ndimage.label(mask)
+    if n == 0:
+        return FULL
+    sizes = ndimage.sum(mask, labels, index=np.arange(1, n + 1))
+    rows, cols = np.nonzero(labels == int(np.argmax(sizes)) + 1)
+    y0, y1 = rows.min() / grid, (rows.max() + 1) / grid
+    x0, x1 = cols.min() / grid, (cols.max() + 1) / grid
+    if y1 - y0 < min_frac or x1 - x0 < min_frac:
+        return FULL
+    return (float(y0), float(y1), float(x0), float(x1))
+
+
+def crop_within(box: Crop, crop: Crop | None) -> Crop:
+    """外枠 box の中を、さらに割合 crop で切り出したときの、画像全体に対する割合（0〜1 に収める）。
+
+    crop は外枠に対する割合で、0 未満や 1 より大きい値は外枠の外へ広げる（余白）。None なら外枠そのもの。
+    """
+    if crop is None:
+        return box
+    by0, by1, bx0, bx1 = box
+    h, w = by1 - by0, bx1 - bx0
+    y0, y1, x0, x1 = crop
+    return (
+        max(0.0, by0 + y0 * h),
+        min(1.0, by0 + y1 * h),
+        max(0.0, bx0 + x0 * w),
+        min(1.0, bx0 + x1 * w),
+    )
+
+
 def normalize_uint8(vol: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.5) -> np.ndarray:
     """ボリューム全体のパーセンタイルで 0〜255 に正規化する（モダリティによらず同じ処理）。"""
     lo, hi = np.percentile(vol, [low_pct, high_pct])
@@ -226,12 +280,17 @@ def load_volume(
     image_size: int,
     n_workers: int = 1,
     crop: Crop | None = None,
+    crop_mode: str = "image",
 ) -> tuple[np.ndarray, dict]:
     """(Z, image_size, image_size) の uint8 ボリュームと、件数などの情報を返す。
 
     n_workers > 1 なら DICOM を並行に読む（推論用。結果は n_workers=1 と同じ）。
     crop があれば、各スライスを割合で切り出してからリサイズ・正規化する（orig_h / orig_w は切り出す前の大きさ）。
+    crop_mode="head" なら、シリーズごとに頭の外枠（head_bbox）を見つけ、crop はその外枠に対する割合として使う
+    （None なら外枠そのもの）。外枠は info の head_y0 / head_y1 / head_x0 / head_x1（画像に対する割合）に入る。
     """
+    if crop_mode not in CROP_MODES:
+        raise ValueError(f"crop_mode は {CROP_MODES} のどれかにしてください: {crop_mode}")
     frames, errors = list_frames(series_dir, n_workers=n_workers)
     if not frames:
         raise ValueError(f"読めるスライスがありません（エラー {len(errors)} 件）")
@@ -245,5 +304,15 @@ def load_volume(
         "orig_w": int(slices[0].shape[1]),
         "lr_axis": series_lr_axis(frames),
     }
+    if crop_mode == "head":
+        box = head_bbox(slices)
+        info.update(
+            zip(
+                ("head_y0", "head_y1", "head_x0", "head_x1"),
+                (round(v, 4) for v in box),
+                strict=True,
+            )
+        )
+        crop = crop_within(box, crop)
     vol = normalize_uint8(resize_slices([crop_slice(x, crop) for x in slices], image_size))
     return vol, info

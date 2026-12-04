@@ -152,3 +152,69 @@ def test_load_volume_reports_lr_axis(tmp_path):
     write_series(tmp_path / "s", n=5)
     _, info = load_volume(tmp_path / "s", n_slices=4, image_size=8)
     assert info["lr_axis"] == "w"  # 軸位断：患者の左右は画像の横方向
+
+
+def _head_slice(h=100, w=120, center=(45, 70), radii=(25, 30), table_row=None):
+    """楕円の「頭」（明るさ 1000）と、背景（0）。table_row があれば細い寝台の線も入れる。"""
+    yy, xx = np.mgrid[:h, :w]
+    s = np.zeros((h, w), dtype=np.float32)
+    inside = ((yy - center[0]) / radii[0]) ** 2 + ((xx - center[1]) / radii[1]) ** 2 <= 1
+    s[inside] = 1000
+    if table_row is not None:
+        s[table_row, :] = 1000  # 1画素の線は開く処理で消える
+    return s
+
+
+def test_head_bbox_finds_ellipse_and_ignores_thin_table():
+    from rsna_aneurysm.dataio.volume import head_bbox
+
+    slices = [_head_slice(table_row=90) for _ in range(5)]
+    y0, y1, x0, x1 = head_bbox(slices)
+    assert y0 == pytest.approx(20 / 100, abs=0.03) and y1 == pytest.approx(71 / 100, abs=0.03)
+    assert x0 == pytest.approx(40 / 120, abs=0.03) and x1 == pytest.approx(101 / 120, abs=0.03)
+
+
+def test_head_bbox_falls_back_to_full():
+    from rsna_aneurysm.dataio.volume import FULL, head_bbox
+
+    assert head_bbox([np.full((50, 50), 7.0, dtype=np.float32)]) == FULL  # 一定の値
+    tiny = _head_slice(center=(50, 60), radii=(3, 3))
+    assert head_bbox([tiny]) == FULL  # 小さすぎる
+
+
+def test_head_bbox_uses_union_over_slices():
+    from rsna_aneurysm.dataio.volume import head_bbox
+
+    # 上のスライスと下のスライスで頭の位置が少し違っても、両方を含む外枠になる（最大値投影）
+    a = _head_slice(center=(40, 60), radii=(20, 20))
+    b = _head_slice(center=(60, 60), radii=(20, 20))
+    y0, y1, _, _ = head_bbox([a, b])
+    assert y0 == pytest.approx(0.20, abs=0.03) and y1 == pytest.approx(0.81, abs=0.03)
+
+
+def test_crop_within_box():
+    from rsna_aneurysm.dataio.volume import crop_within
+
+    box = (0.2, 0.6, 0.1, 0.9)
+    assert crop_within(box, None) == box
+    y0, y1, x0, x1 = crop_within(box, (0.25, 0.75, 0.0, 0.5))
+    assert (y0, y1, x0, x1) == pytest.approx((0.3, 0.5, 0.1, 0.5))
+    # 外へ広げても画像の外には出ない
+    assert crop_within(box, (-1.0, 2.0, -0.5, 1.5)) == pytest.approx((0.0, 1.0, 0.0, 1.0))
+
+
+def test_load_volume_head_mode(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    for i in range(4):
+        write_slice(d / f"{i}.dcm", _head_slice().astype(np.uint16), z=float(i), instance=i)
+    vol, info = load_volume(d, n_slices=4, image_size=32, crop_mode="head")
+    assert vol.shape == (4, 32, 32)
+    assert info["head_y0"] == pytest.approx(0.20, abs=0.03)
+    assert info["head_x1"] == pytest.approx(101 / 120, abs=0.03)
+    # 外枠いっぱいに切り出すので、角まで頭が写る（固定の切り出しなら角は背景）
+    assert vol[:, 16, 1].min() > 0 and vol[:, 1, 16].min() > 0
+    plain, info2 = load_volume(d, n_slices=4, image_size=32)
+    assert "head_y0" not in info2 and plain[:, 16, 1].max() == 0
+    with pytest.raises(ValueError):
+        load_volume(d, n_slices=4, image_size=32, crop_mode="brain")

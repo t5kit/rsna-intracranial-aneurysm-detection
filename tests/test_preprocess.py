@@ -83,3 +83,23 @@ def test_volume_crop_validates(tmp_path):
     assert volume_crop(C(volume={"crop": [0, 0.5, 0.1, 0.9]})) == (0.0, 0.5, 0.1, 0.9)
     with pytest.raises(ValueError):
         volume_crop(C(volume={"crop": [0.6, 0.5, 0.1, 0.9]}))
+    with pytest.raises(ValueError):  # 画像に対する割合では外へ広げられない
+        volume_crop(C(volume={"crop": [-0.1, 0.5, 0.1, 0.9]}))
+    # 頭の外枠に対する割合なら、外枠の外へ広げてよい
+    head = C(volume={"crop_mode": "head", "crop": [-0.1, 1.1, 0.0, 1.0]})
+    assert volume_crop(head) == (-0.1, 1.1, 0.0, 1.0)
+
+
+def test_preprocess_head_mode_folder_and_index(tmp_path, monkeypatch, labels):
+    import pandas as pd
+
+    exp, uids = _setup(tmp_path, monkeypatch, labels)
+    cfg = yaml.safe_load(exp.read_text())
+    cfg["volume"]["crop_mode"] = "head"
+    exp.write_text(yaml.safe_dump(cfg))
+    assert main(["preprocess", "--exp", str(exp), "--limit", "1"]) == 0
+    out_dir = tmp_path / "processed" / "volumes_z4_s32_head"
+    assert (out_dir / f"{uids[0]}.npz").exists()
+    idx = pd.read_csv(out_dir / "index.csv")
+    assert idx["status"].tolist() == ["ok"]
+    assert {"head_y0", "head_y1", "head_x0", "head_x1"} <= set(idx.columns)
