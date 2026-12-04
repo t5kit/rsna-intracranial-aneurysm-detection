@@ -336,7 +336,7 @@ JOBS: dict[str, Job] = {
                 "4",
             ]
         ],
-        description="前処理（全シリーズ、96スライス、シリーズごとの頭の外枠で切り出し、256px。exp015 用、CPU）",
+        description="前処理（全シリーズ、96スライス、シリーズごとの頭の外枠に対する割合で切り出し、256px。exp015 用、CPU）",
         timeout_sec=12 * 3600,
     ),
     "train-exp015": Job(

@@ -1,19 +1,24 @@
-# exp013 からの変更は1つ：切り出しを「固定の割合」から「シリーズごとの頭の外枠」に（volume.crop_mode: head）。
-#   選んだ 96 枚の最大値投影で頭（写っている物体）の外枠を見つけ、外枠いっぱいを 256px にする（head_bbox）。
-#   頭が小さく写っているシリーズほど、同じ 256px でも実質の解像度が上がる（4位・5位の脳クロップに近い）。GPU の時間は変わらない
-# 前処理は新しく volumes_z96_s256_head（preprocess-z96-head、CPU 約2時間）。推論も同じ切り出しをする。
-# 外枠の数字は index.csv の head_* 列。localizer の位置が外枠のどこに入るかを見て、さらに外枠の中を切るかを決める。
+# exp013 からの変更は1つ：切り出しを「画像に対する固定の割合」から「シリーズごとの頭の外枠に対する割合」に（volume.crop_mode: head）。
+#   選んだ 96 枚の最大値投影で頭（写っている物体）の外枠を見つけ（head_bbox）、その中の 上下 18〜72%・左右 17〜83% を 256px にする。
+#   GPU の時間は変わらない（4位・5位の脳クロップに近い）
+# 割合の決め方（2026-12-05、preprocess-z96-head の外枠＝外枠いっぱいで切った版の index.csv と train_localizers で集計）：
+#   - 外枠いっぱいだと、固定の切り出し（上下 0.62・左右 0.64）より広い（CTA は外枠がほぼ画像全体）→ そのままでは粗くなる
+#   - 外枠に対する localizer の位置：99% が上下 0.22〜0.60、左右 0.22〜0.74
+#   - この割合なら localizer の 99.78% が入り（外は 5 個。うち 3 個は外枠の見つけ方の失敗の MRA）、
+#     固定の切り出しより縦 1.26 倍・横 1.13 倍（中央値）細かくなる。粗くなるシリーズは 0
+# 前処理は volumes_z96_s256_head_c18-72-17-83（preprocess-z96-head、CPU 約2時間）。推論も同じ切り出しをする。
 #
 # 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
 #   rsna-aneurysm train --exp configs/exp/exp015_cnn25d_z96_headcrop.yaml --paths configs/paths/kaggle.yaml
 experiment:
   name: exp015_cnn25d_z96_headcrop
-  description: exp013 の切り出しを、シリーズごとの頭の外枠いっぱいにする
+  description: exp013 の切り出しを、シリーズごとの頭の外枠に対する割合にする
 
 volume:
   n_slices: 96
   image_size: 256
   crop_mode: head
+  crop: [0.18, 0.72, 0.17, 0.83]
 
 train:
   folds: [0]
