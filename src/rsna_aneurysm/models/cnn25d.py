@@ -475,6 +475,7 @@ class CNN25D:
             None  # 前処理に失敗したシリーズに返す値（学習データの陽性率）
         )
         self.net: nn.Module | None = None
+        self.n_fp32_retries = 0  # 半精度で NaN になり、単精度で計算し直したバッチの数
 
     @classmethod
     def from_config(cls, cfg: Config) -> CNN25D:
@@ -714,7 +715,14 @@ class CNN25D:
             if aux:
                 msg += f"（補助 {rec['train_aux_loss']:.4f}）"
             if valid is not None:
+                retries_before = self.n_fp32_retries
                 pred = self.predict(valid, quiet=True)
+                if self.n_fp32_retries > retries_before:
+                    rec["fp32_retries"] = self.n_fp32_retries - retries_before
+                    print(
+                        f"  検証で半精度が NaN になり単精度で計算し直したバッチ: {rec['fp32_retries']} 個",
+                        flush=True,
+                    )
                 y_va = valid[labels].astype(np.float32)
                 p = pred.to_numpy().clip(1e-6, 1 - 1e-6)
                 bce = -(y_va.to_numpy() * np.log(p) + (1 - y_va.to_numpy()) * np.log(1 - p))
@@ -767,8 +775,16 @@ class CNN25D:
         return pd.DataFrame(preds, index=df.index, columns=self.labels)
 
     def _predict_batch(self, x: torch.Tensor) -> np.ndarray:
+        x = x.to(self.device)
         with self._amp():
-            return torch.sigmoid(self.net(x.to(self.device)).float()).cpu().numpy()
+            out = torch.sigmoid(self.net(x).float())
+        if not torch.isfinite(out).all():
+            # exp013 の 8エポック目：重みは正常なのに、半精度（fp16）で途中の値があふれて NaN になるシリーズがあった。
+            # そのバッチだけ単精度（fp32）で計算し直す（あふれなければ結果はほぼ同じ）
+            self.n_fp32_retries += 1
+            with torch.autocast(self.device.type, enabled=False):
+                out = torch.sigmoid(self.net(x.float()).float())
+        return out.cpu().numpy()
 
     @torch.no_grad()
     def predict_volumes(self, vols: np.ndarray, lr_axes: list[str] | None = None) -> np.ndarray:

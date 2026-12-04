@@ -532,3 +532,27 @@ def test_fit_rolls_back_when_weights_become_nan(synthetic_data, labels, monkeypa
     after_epoch1 = snapshots[1]  # [0] は学習の前、[1] は 1エポック目の終わり
     for k, v in model._model().state_dict().items():
         assert torch.equal(v, after_epoch1[k]), k
+
+
+def test_predict_batch_retries_in_fp32_when_nan(tmp_path):
+    """半精度で NaN が出たバッチは、単精度で計算し直す（検証や推論が NaN で止まらない）。"""
+    from rsna_aneurysm.models.cnn25d import CNN25D
+
+    class FirstCallNaN(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def forward(self, x):
+            self.calls += 1
+            out = torch.zeros(len(x), 3)
+            return out + float("nan") if self.calls == 1 else out
+
+    model = CNN25D(volume_dir=tmp_path, backbone="resnet18", pretrained=False, device="cpu")
+    model.net = FirstCallNaN()
+    out = model._predict_batch(torch.rand(2, 4, 8, 8))
+    assert np.isfinite(out).all() and out.shape == (2, 3)
+    np.testing.assert_allclose(out, 0.5)
+    assert model.n_fp32_retries == 1 and model.net.calls == 2
+    model._predict_batch(torch.rand(2, 4, 8, 8))  # 正常なら計算し直さない
+    assert model.n_fp32_retries == 1 and model.net.calls == 3
