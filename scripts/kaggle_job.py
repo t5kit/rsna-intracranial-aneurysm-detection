@@ -300,6 +300,22 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-z96", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    "audit-series": Job(
+        commands=[
+            [
+                "python",
+                "-m",
+                "rsna_aneurysm.audit",
+                "--exp",
+                EXP012,
+                *KAGGLE_PATHS,
+                "--n-jobs",
+                "4",
+            ]
+        ],
+        description="シリーズに他と違うスライスが混ざっていないかをヘッダーだけで調べる（CPU）",
+        timeout_sec=6 * 3600,  # 全ファイルのヘッダー（約100万枚）。前処理の 1.9時間より短いはず
+    ),
     "eval-tta-exp009": Job(
         # train-exp009 の出力（outputs/exp009_cnn25d_crop_rot25/fold0.pt）と前処理済みのボリュームを入力にする
         commands=[
