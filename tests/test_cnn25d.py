@@ -476,3 +476,59 @@ def test_resolve_checkpoint(tmp_path):
         resolve_checkpoint(str(tmp_path / "**" / "fold1.pt"))
     with pytest.raises(FileNotFoundError):
         resolve_checkpoint(tmp_path / "none.pt")
+
+
+def test_state_is_finite():
+    from rsna_aneurysm.models.cnn25d import cpu_state, state_is_finite
+
+    net = Net25D("resnet18", 3, pretrained=False, pooling="max")
+    assert state_is_finite(net)
+    saved = cpu_state(net)
+    bn = next(m for m in net.modules() if isinstance(m, torch.nn.BatchNorm2d))
+    bn.running_var[0] = float("nan")  # BatchNorm の分散だけが壊れても見つける
+    assert not state_is_finite(net)
+    net.load_state_dict(saved)
+    assert state_is_finite(net)
+
+
+def test_fit_rolls_back_when_weights_become_nan(synthetic_data, labels, monkeypatch):
+    """2エポック目の終わりに重みが NaN になったら、1エポック目の終わりの重みに戻して止まる。"""
+    import rsna_aneurysm.models.cnn25d as m
+
+    df = pd.read_csv(synthetic_data / "raw" / "train.csv")
+    vol_dir = synthetic_data / "processed" / "volumes_z4_s32"
+    vol_dir.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for uid in df["SeriesInstanceUID"]:
+        np.savez_compressed(vol_dir / f"{uid}.npz", vol=rng.integers(0, 256, (4, 32, 32), np.uint8))
+    model = m.CNN25D(
+        volume_dir=vol_dir,
+        backbone="resnet18",
+        pretrained=False,
+        epochs=3,
+        batch_size=16,
+        num_workers=0,
+        device="cpu",
+    )
+    snapshots = []
+    real_cpu_state = m.cpu_state
+
+    def spy(net):
+        st = real_cpu_state(net)
+        snapshots.append(st)
+        return st
+
+    calls = {"n": 0}
+
+    def fake_finite(net):
+        calls["n"] += 1
+        return calls["n"] != 2  # 2エポック目の終わりだけ「壊れた」とする
+
+    monkeypatch.setattr(m, "cpu_state", spy)
+    monkeypatch.setattr(m, "state_is_finite", fake_finite)
+    model.fit(df, list(labels))
+    assert [h["epoch"] for h in model.history] == [1, 2]
+    assert model.history[-1].get("stopped_for_nan") is True
+    after_epoch1 = snapshots[1]  # [0] は学習の前、[1] は 1エポック目の終わり
+    for k, v in model._model().state_dict().items():
+        assert torch.equal(v, after_epoch1[k]), k

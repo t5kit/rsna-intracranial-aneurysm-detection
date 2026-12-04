@@ -251,6 +251,18 @@ class Net25D(nn.Module):
         return logits
 
 
+def cpu_state(net: nn.Module) -> dict[str, torch.Tensor]:
+    """重み（BatchNorm の平均・分散も）の CPU 上のコピー。"""
+    return {k: v.detach().to("cpu", copy=True) for k, v in net.state_dict().items()}
+
+
+def state_is_finite(net: nn.Module) -> bool:
+    """重みと BatchNorm の平均・分散に NaN・無限大が無いか。"""
+    return all(
+        bool(torch.isfinite(v).all()) for v in net.state_dict().values() if v.is_floating_point()
+    )
+
+
 def resolve_checkpoint(pattern: str | Path) -> Path:
     """重みのファイルの場所。* や ** を含むなら glob で探し、ちょうど 1つ見つかることを確かめる。"""
     import glob
@@ -646,11 +658,15 @@ class CNN25D:
         )
         scaler = torch.amp.GradScaler(enabled=self.amp and self.device.type == "cuda")
         prev_free = available_memory_gb()
+        last_good = cpu_state(
+            self._model()
+        )  # 重みが NaN になったときに戻す先（直前のエポックの終わり）
         for epoch in range(self.epochs):
             net.train()
             if self.freeze_encoder:
                 self._model().encoder.eval()  # BatchNorm の平均・分散も 1段目のまま使う
             start, total, total_aux, n = time.monotonic(), 0.0, 0.0, 0
+            n_skipped = 0
             for batch in loader:
                 x, y = (t.to(self.device, non_blocking=True) for t in batch[:2])
                 opt.zero_grad(set_to_none=True)
@@ -667,6 +683,10 @@ class CNN25D:
                         loss = loss + self.aux_slice_weight * aux_loss
                     else:
                         loss = F.binary_cross_entropy_with_logits(net(x).float(), y)
+                if not torch.isfinite(loss):  # 損失が NaN・無限大のバッチは重みを更新しない
+                    n_skipped += 1
+                    sched.step()
+                    continue
                 scaler.scale(loss).backward()
                 scaler.step(opt)
                 scaler.update()
@@ -676,6 +696,20 @@ class CNN25D:
             rec = {"epoch": epoch + 1, "train_loss": total / max(n, 1)}
             if aux:
                 rec["train_aux_loss"] = total_aux / max(n, 1)
+            if n_skipped:
+                rec["skipped_batches"] = n_skipped
+                print(f"  損失が NaN・無限大で飛ばしたバッチ: {n_skipped} 個", flush=True)
+            if not state_is_finite(self._model()):
+                # exp013 で 8エポック目に重み（BatchNorm の平均・分散を含む）が NaN になり、検証で止まった。
+                # 直前のエポックの重みに戻して学習を終える（そこまでの結果は使える）
+                self._model().load_state_dict(last_good)
+                rec["stopped_for_nan"] = True
+                self.history.append(rec)
+                print(
+                    f"  重みに NaN・無限大が出たので、{epoch} エポック目の終わりの重みに戻して学習を止めます",
+                    flush=True,
+                )
+                break
             msg = f"  epoch {epoch + 1}/{self.epochs}: loss {rec['train_loss']:.4f}"
             if aux:
                 msg += f"（補助 {rec['train_aux_loss']:.4f}）"
@@ -710,6 +744,7 @@ class CNN25D:
                 )
                 break
             prev_free = free
+            last_good = cpu_state(self._model())
         return self
 
     @torch.no_grad()
