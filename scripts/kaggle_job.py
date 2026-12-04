@@ -825,6 +825,10 @@ def build(job_name: str) -> Path:
     return job_dir
 
 
+PUSH_TRIES = 3
+STATUS_MAX_FAILURES = 240  # 30秒ごとなら約2時間（その間にログインし直せば続きから見張れる）
+
+
 def push(job_name: str, *, yes_gpu: bool) -> None:
     job = JOBS[job_name]
     if job.gpu and not yes_gpu:
@@ -835,7 +839,19 @@ def push(job_name: str, *, yes_gpu: bool) -> None:
     args = ["kernels", "push", "-p", str(job_dir), "-t", str(job.timeout_sec)]
     if job.gpu:
         args += ["--accelerator", "NvidiaTeslaT4"]
-    print(kaggle(*args))
+    # 送るときに一時的なエラー（「Expecting value」、Kaggle が JSON 以外を返す）が続けて出たことがあるので、少し待って送り直す
+    for attempt in range(1, PUSH_TRIES + 1):
+        try:
+            print(kaggle(*args))
+            return
+        except SystemExit as e:
+            if attempt == PUSH_TRIES:
+                raise
+            print(
+                f"送るのに失敗（{attempt}/{PUSH_TRIES} 回目）。60秒後に送り直します: {e}",
+                flush=True,
+            )
+            time.sleep(60)
 
 
 def status(job_name: str) -> str:
@@ -847,8 +863,21 @@ def status(job_name: str) -> str:
 def wait(job_name: str, interval: int = 30) -> str:
     start = time.monotonic()
     last = None
+    failures = 0
     while True:
-        st = status(job_name)
+        try:
+            st = status(job_name)
+            failures = 0
+        except SystemExit as e:  # ログインの期限切れや一時的なエラー。しばらくは待ち続ける
+            failures += 1
+            if failures > STATUS_MAX_FAILURES:
+                raise
+            print(
+                f"  状態を取れません（{failures} 回目）: {str(e).splitlines()[-1][:120]}",
+                flush=True,
+            )
+            time.sleep(interval)
+            continue
         if st != last:
             print(f"  [{time.monotonic() - start:5.0f}秒] {st}", flush=True)
             last = st

@@ -413,3 +413,66 @@ def test_grad_checkpointing_same_gradients():
         grads.append(next(net.encoder.parameters()).grad.clone())
     assert torch.allclose(grads[0], grads[2], atol=1e-5)
     assert torch.allclose(grads[1], grads[3], atol=1e-5)
+
+
+def test_two_stage_frozen_encoder(synthetic_data):
+    """1段目（max）の重みから encoder を読み込み、固定したまま 2段目（gru）を学習する。encoder は変わらない。"""
+    df = pd.read_csv(synthetic_data / "raw" / "train.csv")
+    vol_dir = synthetic_data / "processed" / "volumes_z4_s32"
+    vol_dir.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for uid in df["SeriesInstanceUID"]:
+        np.savez_compressed(vol_dir / f"{uid}.npz", vol=rng.integers(0, 256, (4, 32, 32), np.uint8))
+    base = {
+        "backbone": "resnet18",
+        "pretrained": False,
+        "epochs": 1,
+        "batch_size": 16,
+        "num_workers": 0,
+        "device": "cpu",
+    }
+
+    def write(name, params):
+        exp = synthetic_data / f"{name}.yaml"
+        exp.write_text(
+            yaml.safe_dump(
+                {
+                    "experiment": {"name": name},
+                    "volume": {"n_slices": 4, "image_size": 32},
+                    "train": {"folds": [0]},
+                    "model": {"type": "cnn25d", "params": params},
+                }
+            )
+        )
+        return str(exp)
+
+    assert main(["split"]) == 0
+    assert main(["train", "--exp", write("stage1", {**base, "pooling": "max"}), "--no-log"]) == 0
+    pattern = str(synthetic_data / "outputs" / "**" / "stage1" / "fold0.pt")
+    stage2 = {
+        **base,
+        "pooling": "gru",
+        "init_encoder_from": pattern,
+        "freeze_encoder": True,
+        "grad_checkpointing": True,  # 固定のときは使わない（警告やエラーにならない）
+    }
+    assert main(["train", "--exp", write("stage2", stage2), "--no-log"]) == 0
+    s1 = torch.load(synthetic_data / "outputs" / "stage1" / "fold0.pt", weights_only=False)
+    s2 = torch.load(synthetic_data / "outputs" / "stage2" / "fold0.pt", weights_only=False)
+    enc = [k for k in s1["state_dict"] if k.startswith("encoder.")]
+    assert enc and s2["pooling"] == "gru"
+    for k in enc:  # BatchNorm の平均・分散も含めて変わらない
+        assert torch.equal(s1["state_dict"][k], s2["state_dict"][k]), k
+    assert "seq.weight_ih_l0" in s2["state_dict"]
+
+
+def test_resolve_checkpoint(tmp_path):
+    from rsna_aneurysm.models.cnn25d import resolve_checkpoint
+
+    (tmp_path / "a" / "x").mkdir(parents=True)
+    (tmp_path / "a" / "x" / "fold0.pt").write_bytes(b"")
+    assert resolve_checkpoint(str(tmp_path / "**" / "fold0.pt")).name == "fold0.pt"
+    with pytest.raises(FileNotFoundError):
+        resolve_checkpoint(str(tmp_path / "**" / "fold1.pt"))
+    with pytest.raises(FileNotFoundError):
+        resolve_checkpoint(tmp_path / "none.pt")

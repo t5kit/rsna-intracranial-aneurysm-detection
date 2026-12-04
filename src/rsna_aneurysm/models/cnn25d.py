@@ -251,6 +251,35 @@ class Net25D(nn.Module):
         return logits
 
 
+def resolve_checkpoint(pattern: str | Path) -> Path:
+    """重みのファイルの場所。* や ** を含むなら glob で探し、ちょうど 1つ見つかることを確かめる。"""
+    import glob
+
+    pattern = str(pattern)
+    if not any(c in pattern for c in "*?["):
+        path = Path(pattern)
+        if not path.exists():
+            raise FileNotFoundError(f"重みのファイルがありません: {path}")
+        return path
+    found = sorted(glob.glob(pattern, recursive=True))
+    if len(found) != 1:
+        raise FileNotFoundError(
+            f"重みのファイルが 1つに決まりません（{len(found)} 個）: {pattern} → {found[:5]}"
+        )
+    return Path(found[0])
+
+
+def load_encoder_weights(net: Net25D, path: str | Path) -> int:
+    """save した重みから encoder の部分だけを net に読み込む。読み込んだ数を返す（形が違えばエラー）。"""
+    ckpt = torch.load(Path(path), map_location="cpu", weights_only=False)
+    prefix = "encoder."
+    sd = {k[len(prefix) :]: v for k, v in ckpt["state_dict"].items() if k.startswith(prefix)}
+    if not sd:
+        raise ValueError(f"encoder の重みがありません: {path}")
+    net.encoder.load_state_dict(sd)  # strict：足りない・余る重みがあればエラー
+    return len(sd)
+
+
 def _proc_status_gb(keys: tuple[str, ...]) -> dict[str, float]:
     out = {}
     with open("/proc/self/status") as f:
@@ -377,6 +406,8 @@ class CNN25D:
         presence_label: str | None = None,
         stop_free_gb: float = 0.0,
         grad_checkpointing: bool = False,
+        init_encoder_from: str | Path | None = None,
+        freeze_encoder: bool = False,
     ):
         self.volume_dir = Path(volume_dir)
         self.id_column = id_column
@@ -420,6 +451,10 @@ class CNN25D:
         # GPU のメモリ節約（学習のときだけ）。途中の計算結果を捨てて逆伝播のときに計算し直す。
         # 計算は同じで遅くなるだけ（BatchNorm の移動平均だけは計算し直しのときにもう一度更新される）
         self.grad_checkpointing = bool(grad_checkpointing)
+        # 2段階の学習：前に学習した重み（save したファイル、glob も可）から画像のモデル（encoder）だけを読み込む。
+        # freeze_encoder なら encoder は学習しない（BatchNorm も固定）。pooling や頭の部分は新しく学習する
+        self.init_encoder_from = str(init_encoder_from) if init_encoder_from else ""
+        self.freeze_encoder = bool(freeze_encoder)
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = torch.device(device)
@@ -566,7 +601,13 @@ class CNN25D:
         net = Net25D(
             self.backbone, len(labels), pretrained=self.pretrained, pooling=self.pooling, aux=aux
         )
-        if self.grad_checkpointing:
+        if self.init_encoder_from:
+            path = resolve_checkpoint(self.init_encoder_from)
+            n = load_encoder_weights(net, path)
+            print(f"  画像のモデルの重みを読み込みました: {path}（{n} 個）", flush=True)
+        if self.freeze_encoder:
+            net.encoder.requires_grad_(False)  # 勾配を計算しないので、途中の結果も残らない
+        if self.grad_checkpointing and not self.freeze_encoder:
             net.encoder.set_grad_checkpointing(True)
         net = net.to(self.device)
         if self.device.type == "cuda" and torch.cuda.device_count() > 1:
@@ -598,7 +639,8 @@ class CNN25D:
             )
         loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets, **aug)
         aux_pw = torch.tensor(self.aux_pos_weight, device=self.device)
-        opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
+        params = [q for q in net.parameters() if q.requires_grad]
+        opt = torch.optim.AdamW(params, lr=self.lr, weight_decay=self.weight_decay)
         sched = torch.optim.lr_scheduler.OneCycleLR(
             opt, max_lr=self.lr, total_steps=max(1, self.epochs * len(loader)), pct_start=0.1
         )
@@ -606,6 +648,8 @@ class CNN25D:
         prev_free = available_memory_gb()
         for epoch in range(self.epochs):
             net.train()
+            if self.freeze_encoder:
+                self._model().encoder.eval()  # BatchNorm の平均・分散も 1段目のまま使う
             start, total, total_aux, n = time.monotonic(), 0.0, 0.0, 0
             for batch in loader:
                 x, y = (t.to(self.device, non_blocking=True) for t in batch[:2])
