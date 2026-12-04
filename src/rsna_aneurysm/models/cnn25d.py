@@ -52,6 +52,9 @@ class VolumeDataset(Dataset):
     ラベル（シリーズとスライスの両方）の左右を swap の並びで入れ替える。軸が "" のシリーズは反転しない。
     rotate_deg > 0 なら、確率 rotate_prob で面内（H, W）を ±rotate_deg 度の範囲でランダムに回転する
     （全スライスで同じ角度。はみ出した所は 0。ラベルは変えない）。
+    scale_range / shift_frac > 0 なら、確率 affine_prob で面内を拡大・縮小（1±scale_range 倍）し、
+    上下左右に画像の幅の ±shift_frac だけずらす。回転と同時のときは 1回の補間でまとめて行う。
+    intensity_prob > 0 なら、その確率でコントラスト（1±contrast 倍、平均のまわり）と明るさ（±brightness）を変える。
     """
 
     def __init__(
@@ -65,6 +68,12 @@ class VolumeDataset(Dataset):
         swap: np.ndarray | None = None,
         rotate_deg: float = 0.0,
         rotate_prob: float = 0.5,
+        scale_range: float = 0.0,
+        shift_frac: float = 0.0,
+        affine_prob: float = 0.5,
+        contrast: float = 0.0,
+        brightness: float = 0.0,
+        intensity_prob: float = 0.0,
     ):
         self.paths = paths
         self.targets = targets
@@ -74,6 +83,12 @@ class VolumeDataset(Dataset):
         self.swap = swap
         self.rotate_deg = rotate_deg
         self.rotate_prob = rotate_prob
+        self.scale_range = scale_range
+        self.shift_frac = shift_frac
+        self.affine_prob = affine_prob
+        self.contrast = contrast
+        self.brightness = brightness
+        self.intensity_prob = intensity_prob
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -98,9 +113,23 @@ class VolumeDataset(Dataset):
                 st = st[:, self.swap]
                 if axis == "z":
                     st = st[::-1]
+        angle, scale, tx, ty = 0.0, 1.0, 0.0, 0.0
         if self.rotate_deg > 0 and torch.rand(1).item() < self.rotate_prob:
             angle = (torch.rand(1).item() * 2 - 1) * self.rotate_deg
-            vol = rotate_inplane(vol, angle)
+        if (self.scale_range > 0 or self.shift_frac > 0) and torch.rand(
+            1
+        ).item() < self.affine_prob:
+            u = torch.rand(3).tolist()
+            scale = 1.0 + (u[0] * 2 - 1) * self.scale_range
+            tx, ty = ((u[1] * 2 - 1) * self.shift_frac, (u[2] * 2 - 1) * self.shift_frac)
+        if (angle, scale, tx, ty) != (0.0, 1.0, 0.0, 0.0):
+            vol = affine_inplane(vol, angle, scale=scale, tx=tx, ty=ty)
+        if self.intensity_prob > 0 and torch.rand(1).item() < self.intensity_prob:
+            u = torch.rand(2).tolist()
+            c = 1.0 + (u[0] * 2 - 1) * self.contrast
+            b = (u[1] * 2 - 1) * self.brightness
+            mean = vol.mean()
+            vol = ((vol - mean) * c + mean + b).clamp(0.0, 1.0)
         y = torch.from_numpy(np.ascontiguousarray(y))
         if self.slice_targets is None:
             return vol, y
@@ -109,9 +138,20 @@ class VolumeDataset(Dataset):
 
 def rotate_inplane(vol: torch.Tensor, angle_deg: float) -> torch.Tensor:
     """(Z, H, W) の各スライスを、中心のまわりに angle_deg 度だけ同じように回転する（双線形、外側は 0）。"""
+    return affine_inplane(vol, angle_deg)
+
+
+def affine_inplane(
+    vol: torch.Tensor, angle_deg: float, *, scale: float = 1.0, tx: float = 0.0, ty: float = 0.0
+) -> torch.Tensor:
+    """(Z, H, W) の各スライスに同じ面内の変換をかける（双線形、外側は 0）。
+
+    angle_deg 度の回転、scale 倍の拡大（1 より大きいと大きく写る）、画像の幅に対する割合 tx, ty のずらし。
+    """
     t = torch.tensor(angle_deg * np.pi / 180.0)
-    c, s = torch.cos(t).item(), torch.sin(t).item()
-    theta = torch.tensor([[[c, -s, 0.0], [s, c, 0.0]]], dtype=vol.dtype)
+    c, s = torch.cos(t).item() / scale, torch.sin(t).item() / scale
+    # affine_grid の座標は -1〜1（幅 2）なので、幅に対する割合 tx は 2*tx になる
+    theta = torch.tensor([[[c, -s, -2 * tx], [s, c, -2 * ty]]], dtype=vol.dtype)
     x = vol[None]  # (1, Z, H, W)：スライスをチャンネルとして扱う
     grid = F.affine_grid(theta, list(x.shape), align_corners=False)
     return F.grid_sample(x, grid, mode="bilinear", padding_mode="zeros", align_corners=False)[0]
@@ -326,6 +366,12 @@ class CNN25D:
         flip_prob: float = 0.0,
         rotate_deg: float = 0.0,
         rotate_prob: float = 0.5,
+        scale_range: float = 0.0,
+        shift_frac: float = 0.0,
+        affine_prob: float = 0.5,
+        contrast: float = 0.0,
+        brightness: float = 0.0,
+        intensity_prob: float = 0.0,
         series_geometry: str | Path | None = None,
         localizer_slices: str | Path | None = None,
         presence_label: str | None = None,
@@ -357,6 +403,13 @@ class CNN25D:
         self.flip_prob = float(flip_prob)  # 左右反転のデータ拡張（学習のときだけ）
         self.rotate_deg = float(rotate_deg)  # 面内の回転のデータ拡張（学習のときだけ）
         self.rotate_prob = float(rotate_prob)
+        # 拡大・縮小、ずらし、コントラスト・明るさのデータ拡張（学習のときだけ。既定はすべてオフ）
+        self.scale_range = float(scale_range)
+        self.shift_frac = float(shift_frac)
+        self.affine_prob = float(affine_prob)
+        self.contrast = float(contrast)
+        self.brightness = float(brightness)
+        self.intensity_prob = float(intensity_prob)
         self.series_geometry = Path(series_geometry) if series_geometry else None
         self.localizer_slices = Path(localizer_slices) if localizer_slices else None
         self.presence_label = presence_label  # 補助の正解で、部位と同じスライスを陽性にする列
@@ -531,6 +584,18 @@ class CNN25D:
             )
         if self.rotate_deg > 0:
             aug.update(rotate_deg=self.rotate_deg, rotate_prob=self.rotate_prob)
+        if self.scale_range > 0 or self.shift_frac > 0:
+            aug.update(
+                scale_range=self.scale_range,
+                shift_frac=self.shift_frac,
+                affine_prob=self.affine_prob,
+            )
+        if self.intensity_prob > 0:
+            aug.update(
+                contrast=self.contrast,
+                brightness=self.brightness,
+                intensity_prob=self.intensity_prob,
+            )
         loader = self._loader(paths, targets, shuffle=True, slice_targets=slice_targets, **aug)
         aux_pw = torch.tensor(self.aux_pos_weight, device=self.device)
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)

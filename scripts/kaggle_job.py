@@ -77,6 +77,7 @@ EXP009 = "configs/exp/exp009_cnn25d_crop_rot25.yaml"
 EXP010 = "configs/exp/exp010_cnn25d_z96.yaml"
 EXP011 = "configs/exp/exp011_cnn25d_z96_gru.yaml"
 EXP012 = "configs/exp/exp012_cnn25d_z96_gauss.yaml"
+EXP013 = "configs/exp/exp013_cnn25d_z96_gauss_aug.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -288,6 +289,14 @@ JOBS: dict[str, Job] = {
         description="exp012 の学習（exp010 の補助の正解をガウスに、fold 0、GPU T4×2）",
         gpu=True,
         timeout_sec=int(5 * 3600),  # exp010 は 184分
+        input_jobs=["preprocess-z96", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp013": Job(
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP013)],
+        description="exp013 の学習（exp012 のデータ拡張を強める、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(5 * 3600),  # exp012 は 165分
         input_jobs=["preprocess-z96", "localize-slices", "series-geometry"],
         with_folds=True,
     ),

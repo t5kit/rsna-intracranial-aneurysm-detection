@@ -330,6 +330,43 @@ def test_dataset_rotation_keeps_labels(tmp_path):
     np.testing.assert_allclose(ds0[0][0].numpy(), vol / 255.0)
 
 
+def test_affine_inplane_scale_and_shift():
+    from rsna_aneurysm.models.cnn25d import affine_inplane
+
+    vol = torch.zeros(1, 16, 16)
+    vol[0, 6:10, 6:10] = 1.0  # 中心の 4×4 の四角
+    np.testing.assert_allclose(affine_inplane(vol, 0.0).numpy(), vol.numpy(), atol=1e-6)
+    big = affine_inplane(vol, 0.0, scale=2.0)
+    small = affine_inplane(vol, 0.0, scale=0.5)
+    assert big.sum() > 2.5 * vol.sum() and small.sum() < 0.5 * vol.sum()  # 面積は約 4倍・1/4
+    # 幅の 1/4（4 画素）ずらすと四角の重心が 4 画素動く（向きはどちらでもよい）
+    sh = affine_inplane(vol, 0.0, tx=0.25)
+    cols = torch.arange(16, dtype=torch.float32)
+    cx = lambda v: float((v[0].sum(0) * cols).sum() / v.sum())  # noqa: E731
+    assert abs(abs(cx(sh) - cx(vol)) - 4.0) < 0.5
+    rows_moved = affine_inplane(vol, 0.0, ty=0.25)[0].sum(1)
+    assert not torch.allclose(rows_moved, vol[0].sum(1))
+
+
+def test_dataset_scale_shift_intensity(tmp_path):
+    from rsna_aneurysm.models.cnn25d import VolumeDataset
+
+    rng = np.random.default_rng(0)
+    vol = rng.integers(0, 256, (2, 16, 16), np.uint8)
+    np.savez_compressed(tmp_path / "a.npz", vol=vol)
+    y = np.array([[1, 0, 1]], np.float32)
+    kw = dict(scale_range=0.2, shift_frac=0.1, contrast=0.3, brightness=0.1)
+    ds = VolumeDataset([tmp_path / "a.npz"], y, affine_prob=1.0, intensity_prob=1.0, **kw)
+    torch.manual_seed(0)
+    v, yy = ds[0]
+    assert v.shape == (2, 16, 16) and yy.tolist() == [1, 0, 1]
+    assert not np.allclose(v.numpy(), vol / 255.0)
+    assert float(v.min()) >= 0.0 and float(v.max()) <= 1.0
+    # 確率 0 なら何もしない（既定の設定は今までと同じ結果）
+    ds0 = VolumeDataset([tmp_path / "a.npz"], y, affine_prob=0.0, intensity_prob=0.0, **kw)
+    np.testing.assert_allclose(ds0[0][0].numpy(), vol / 255.0)
+
+
 def test_predict_volumes_flip_tta(tmp_path, labels):
     from rsna_aneurysm.models.cnn25d import CNN25D, lr_swap_index
 
