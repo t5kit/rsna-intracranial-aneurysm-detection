@@ -80,6 +80,7 @@ EXP012 = "configs/exp/exp012_cnn25d_z96_gauss.yaml"
 EXP013 = "configs/exp/exp013_cnn25d_z96_gauss_aug.yaml"
 EXP014 = "configs/exp/exp014_cnn25d_z96_gru2stage.yaml"
 EXP015 = "configs/exp/exp015_cnn25d_z96_headcrop.yaml"
+EXP016 = "configs/exp/exp016_cnn25d_z96_headcrop_gru2stage.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -345,6 +346,26 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=int(5 * 3600),  # exp013 は 165分
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp016": Job(
+        commands=[
+            ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
+            # 1段目（exp015）の重みを探して決まった場所にリンクする
+            [
+                "bash",
+                "-c",
+                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp015_cnn25d_z96_headcrop/fold0.pt' -print | head -1);"
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+            ],
+            *_train(EXP016),
+        ],
+        description="exp016 の学習（exp015 の encoder を固定し、GRU と頭だけを学習、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(4 * 3600),  # exp014 は 68分
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry", "train-exp015"],
         with_folds=True,
     ),
     "audit-series": Job(
