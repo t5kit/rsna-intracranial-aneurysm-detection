@@ -39,6 +39,14 @@ def _save_oof(df, oof, cfg: Config, labels: list[str], folds: list[int], path) -
     out.to_csv(path, index=False)
 
 
+def fold_specific(model: Any, fold: int) -> Any:
+    """モデルの init_encoder_from に {fold} があれば、その fold の番号に置き換える（2段階の学習を全 fold で回すため）。"""
+    path = getattr(model, "init_encoder_from", "")
+    if path and "{fold}" in str(path):
+        model.init_encoder_from = str(path).replace("{fold}", str(fold))
+    return model
+
+
 def run_cv(cfg: Config, *, log: bool = True, folds: list[int] | None = None) -> dict[str, Any]:
     """folds を渡すと、設定の train.folds より優先する。"""
     start = time.monotonic()
@@ -53,7 +61,7 @@ def run_cv(cfg: Config, *, log: bool = True, folds: list[int] | None = None) -> 
     history: dict[str, list] = {}
     for fold in folds:
         tr, va = df["fold"] != fold, df["fold"] == fold
-        model = build_model(cfg["model"], cfg)
+        model = fold_specific(build_model(cfg["model"], cfg), fold)
         if "valid" in inspect.signature(model.fit).parameters:
             model.fit(
                 df[tr],

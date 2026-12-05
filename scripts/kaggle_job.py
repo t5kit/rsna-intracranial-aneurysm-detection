@@ -368,6 +368,24 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry", "train-exp015"],
         with_folds=True,
     ),
+    # exp015 の残りの fold（fold 0 は train-exp015）。1つの Notebook は 12時間までなので 2 つに分ける。
+    # 学習のメモリはエポックごとに増えるので、fold ごとに別のプロセスで学習する（同じプロセスで 2 fold 回すと足りなくなる）
+    "train-exp015-f12": Job(
+        commands=[[*_train(EXP015)[0], "--folds", "1"], [*_train(EXP015)[0], "--folds", "2"]],
+        description="exp015 の学習（fold 1・2、別々のプロセス、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(11.5 * 3600),  # 1 fold 約 2.8時間
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp015-f34": Job(
+        commands=[[*_train(EXP015)[0], "--folds", "3"], [*_train(EXP015)[0], "--folds", "4"]],
+        description="exp015 の学習（fold 3・4、別々のプロセス、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(11.5 * 3600),
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
     "audit-series": Job(
         commands=[
             [
