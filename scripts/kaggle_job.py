@@ -386,6 +386,32 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    # exp016 の残りの fold（fold 0 は train-exp016）。1段目は train-exp015-f12 / -f34 の fold{1..4}.pt
+    "train-exp016-f1234": Job(
+        commands=[
+            [
+                "bash",
+                "-c",
+                "set -e; mkdir -p /kaggle/working/stage1; for f in $(find /kaggle/input -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp015_cnn25d_z96_headcrop/fold*.pt' -print);"
+                ' do ln -sf "$f" /kaggle/working/stage1/$(basename "$f"); done; ls -l /kaggle/working/stage1;'
+                " for k in 1 2 3 4; do test -e /kaggle/working/stage1/fold$k.pt; done",
+            ],
+            *[[*_train(EXP016)[0], "--folds", str(k)] for k in (1, 2, 3, 4)],
+        ],
+        description="exp016 の学習（fold 1〜4、別々のプロセス、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(8 * 3600),  # 1 fold 約 1.25時間
+        input_jobs=[
+            "preprocess-z96-head",
+            "localize-slices",
+            "series-geometry",
+            "train-exp015-f12",
+            "train-exp015-f34",
+        ],
+        with_folds=True,
+    ),
     "audit-series": Job(
         commands=[
             [
