@@ -81,6 +81,8 @@ def run_cv(cfg: Config, *, log: bool = True, folds: list[int] | None = None) -> 
         # 途中で止まっても終わった fold の結果が残るように、fold ごとに書き出す
         done = folds[: len(fold_scores)]
         _save_oof(df, oof, cfg, labels, done, out_dir / "oof.csv")
+        # fold ごとのファイルも残す（fold を別々のプロセスで回すと oof.csv は後の fold で上書きされるため）
+        _save_oof(df, oof, cfg, labels, [fold], out_dir / f"oof_fold{fold}.csv")
         (out_dir / "progress.json").write_text(
             json.dumps(
                 {"folds_done": done, "fold_scores": fold_scores, "history": history},

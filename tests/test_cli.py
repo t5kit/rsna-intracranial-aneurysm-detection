@@ -26,6 +26,9 @@ def test_split_then_train_end_to_end(synthetic_data):
     assert len(metrics["fold_scores"]) == 5
     oof = pd.read_csv(out_dir / "oof.csv")
     assert len(oof) == len(folds)
+    # fold ごとのファイルを合わせると oof.csv と同じ行になる
+    parts = pd.concat(pd.read_csv(out_dir / f"oof_fold{k}.csv") for k in range(5))
+    assert sorted(parts.iloc[:, 0]) == sorted(oof.iloc[:, 0])
 
 
 def test_train_folds_override_and_merge_oof(synthetic_data, tmp_path):
