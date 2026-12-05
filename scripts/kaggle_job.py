@@ -656,6 +656,23 @@ JOBS: dict[str, Job] = {
         input_jobs=["train-exp009", "train-exp009-f12", "train-exp009-f34"],
         submit_exp=EXP009,
     ),
+    "submit-exp016-check": Job(
+        commands=[],
+        description="提出用ノートブックの確認（exp016 の 5 fold・左右反転の TTA、インターネットなし、CPU、評価用 API で数シリーズ）",
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=["train-exp016", "train-exp016-f1234"],
+        submit_exp=EXP016,
+    ),
+    "submit-exp016-5fold": Job(
+        commands=[],
+        description="提出用ノートブック（exp016 の 5 fold の重みの平均・左右反転の TTA、インターネットなし、GPU T4）。提出は人間の許可を取ってから",
+        gpu=True,
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=["train-exp016", "train-exp016-f1234"],
+        submit_exp=EXP016,
+    ),
     **{
         f"submit-diag-{d}": Job(
             commands=[],
