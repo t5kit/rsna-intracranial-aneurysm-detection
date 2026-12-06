@@ -214,6 +214,10 @@
   - 重み1つ（0.694 / 0.737）より Public +0.038、Private +0.031。5 fold の平均は効いた
   - Private 0.768 は 5fold CV 0.768（TTA なし）とほぼ同じ。CV と LB がそろってきたので、CV を信じて改善を進めてよい
   - 上位の 2.5D（4〜6位、Private 0.84〜0.85）との差は約 0.08
+- **提出 59420842（2026-12-06、exp016 の 5 fold の平均 ＋ 左右反転の TTA、GPU）：Public 0.76624 / Private 0.79260**（採点 約110分）
+  - exp009 の 5 fold（0.732 / 0.768）より Public +0.034、Private +0.024
+  - Private 0.793 は 5fold CV 0.799（TTA なし）より −0.006。CV と LB はほぼそろったまま
+  - 上位の 2.5D（4〜6位、Private 0.84〜0.85）との差は約 0.05
 - exp010_cnn25d_z96（exp009 のスライスを 64 → 96 枚、2026-12-03、学習 184分）：**fold 0：0.7707**（exp009 の 0.7616 より +0.009、効いた。TTA なし）
   - 前処理 preprocess-z96：4348 件、失敗 0、15.95GB、Kaggle CPU で 112分
   - 1回目は開始直後に CUDA OOM（T4 約 14.5GB に 2枚×96枚が載らない）。勾配チェックポイント（grad_checkpointing、計算は同じで遅くなるだけ）を足して通した。
@@ -328,5 +332,6 @@
     低いのは Right Supraclinoid ICA 0.704、Right ACA 0.707、Other Posterior 0.710、Right Infraclinoid ICA 0.710
   - Right ACA 0.707 と Left ACA 0.816 の差は 5 fold でも残る（fold 0 だけの偶然ではない）
   - GPU：1段目 4 fold 約 11時間（2 つ同時）、2段目 4 fold 約 4.7時間
+  - 提出 59420842：Public 0.766 / Private 0.793（Kaggle 提出の項を参照）
 
 ## 効かなかったこと

@@ -3,7 +3,7 @@
 [RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection)（Kaggle 2025）の解法です。
 前処理・学習・推論を、`pip install` したあと、それぞれコマンド1つで実行できます。
 
-> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2、頭部を切り出し、回転の拡張、左右反転の TTA）で、5fold CV は 0.768（TTA なし）、Kaggle の Private LB は 0.768 です（詳しくは「結果」を参照）。
+> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2、頭の外枠に合わせた切り出し、強めのデータ拡張、GRU を後から学習する2段階、左右反転の TTA）で、5fold CV は 0.799（TTA なし）、Kaggle の Private LB は 0.793 です（詳しくは「結果」を参照）。
 
 ## タスクと評価
 
@@ -113,12 +113,13 @@ fold 0 のスコア（評価指標は上の「タスクと評価」のとおり�
 | exp015 | 切り出しをシリーズごとの頭の外枠に合わせる（exp013 から。1段） | 0.788 |
 | exp016 | exp015 の画像の部分を固定し、GRU だけを後から学習（2段階） | **0.794**（5fold CV **0.799**） |
 
-Kaggle への提出（コンペ終了後の Late Submission、exp009 ＋ 左右反転の TTA）：
+Kaggle への提出（コンペ終了後の Late Submission、どれも左右反転の TTA つき）：
 
-| 重み | Public | Private |
-|---|---|---|
-| fold 0 の1つ | 0.694 | 0.737 |
-| 5 fold の平均 | **0.732** | **0.768** |
+| モデル | 重み | Public | Private |
+|---|---|---|---|
+| exp009 | fold 0 の1つ | 0.694 | 0.737 |
+| exp009 | 5 fold の平均 | 0.732 | 0.768 |
+| exp016 | 5 fold の平均 | **0.766** | **0.793** |
 
 方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
 
