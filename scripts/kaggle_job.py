@@ -31,8 +31,6 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JOBS_ROOT = REPO_ROOT / "kaggle_jobs"
 PAYLOAD_PATHS = [
@@ -60,6 +58,9 @@ class Job:
     with_folds: bool = False  # 手元の folds.csv を埋め込む（非公開 Notebook にだけ送る）
     # 提出用ノートブック：この実験の重み（input_jobs の出力の fold*.pt）で評価用 API のサーバーを立てる
     submit_exp: str | None = None
+    # アンサンブル：submit_exp に加えて、これらの実験の重み（outputs/<実験名>/fold*.pt）も読み、全部を同じ重みで平均する。
+    # 前処理（volume の設定）は submit_exp と同じでなければならない
+    submit_extra_exps: list[str] = field(default_factory=list)
     # 時間切れの原因を調べる提出用：推論をせず陽性率だけを返す。"rmtree" は毎回 /kaggle/shared を消す（今と同じ）、
     # "keep" は消さない
     submit_diag: str = ""
@@ -84,6 +85,15 @@ EXP015 = "configs/exp/exp015_cnn25d_z96_headcrop.yaml"
 EXP016 = "configs/exp/exp016_cnn25d_z96_headcrop_gru2stage.yaml"
 EXP017 = "configs/exp/exp017_cnn25d_z96_headcrop_b3.yaml"
 EXP018 = "configs/exp/exp018_cnn25d_z96_headcrop_b3_gru2stage.yaml"
+
+
+ENS016_017_INPUTS = [
+    "train-exp016",
+    "train-exp016-f1234",
+    "train-exp017",
+    "train-exp017-f12",
+    "train-exp017-f34",
+]
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -728,6 +738,25 @@ JOBS: dict[str, Job] = {
         input_jobs=["train-exp016", "train-exp016-f1234"],
         submit_exp=EXP016,
     ),
+    "submit-ens016-017-check": Job(
+        commands=[],
+        description="提出用ノートブックの確認（exp016 ＋ exp017 の 5 fold ずつ・左右反転の TTA、インターネットなし、CPU、評価用 API で数シリーズ）",
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=ENS016_017_INPUTS,
+        submit_exp=EXP016,
+        submit_extra_exps=[EXP017],
+    ),
+    "submit-ens016-017": Job(
+        commands=[],
+        description="提出用ノートブック（exp016 ＋ exp017 の 5 fold ずつ、10 個の重みの平均・左右反転の TTA、インターネットなし、GPU T4）。提出は人間の許可を取ってから",
+        gpu=True,
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=ENS016_017_INPUTS,
+        submit_exp=EXP016,
+        submit_extra_exps=[EXP017],
+    ),
     **{
         f"submit-diag-{d}": Job(
             commands=[],
@@ -854,7 +883,7 @@ import base64, glob, io, os, sys, tarfile
 
 PAYLOAD = "{payload}"
 EXP = "{exp}"
-CKPT_NAME = "{ckpt_dir}"
+CKPT_NAMES = {ckpt_dirs}
 N_LOCAL = {n_local}
 WORK = "/tmp/repo"
 
@@ -888,7 +917,7 @@ def make_predictor():
     ckpts = []
     for root, dirs, files in os.walk("/kaggle/input"):
         dirs[:] = sorted(d for d in dirs if os.path.join(root, d) != comp_dir)
-        if os.path.basename(root) == CKPT_NAME:
+        if os.path.basename(root) in CKPT_NAMES:
             ckpts += [os.path.join(root, f) for f in sorted(files) if f.startswith("fold") and f.endswith(".pt")]
     return Predictor.from_config(cfg, ckpts)
 
@@ -962,6 +991,26 @@ def build_payload() -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def submit_ckpt_dirs(job: Job) -> list[str]:
+    """提出で重みを探すフォルダ名（実験名）の一覧。アンサンブルなら前処理の設定が同じかも確かめる。"""
+    from rsna_aneurysm.config import load_config
+    from rsna_aneurysm.preprocess import volume_clean, volume_crop, volume_crop_mode, volume_params
+
+    def volume_key(cfg):
+        return volume_params(cfg), volume_crop(cfg), volume_crop_mode(cfg), volume_clean(cfg)
+
+    base = load_config(REPO_ROOT / job.submit_exp)
+    names = [base.experiment_name]
+    for extra in job.submit_extra_exps:
+        cfg = load_config(REPO_ROOT / extra)
+        if volume_key(cfg) != volume_key(base):
+            raise SystemExit(
+                f"前処理の設定が {job.submit_exp} と違うので一緒に推論できません: {extra}"
+            )
+        names.append(cfg.experiment_name)
+    return names
+
+
 def build(job_name: str) -> Path:
     job = JOBS[job_name]
     job_dir = JOBS_ROOT / job_name
@@ -973,14 +1022,11 @@ def build(job_name: str) -> Path:
             raise SystemExit(f"folds.csv がありません: {FOLDS_CSV}（先に `rsna-aneurysm split`）")
         folds = base64.b64encode(FOLDS_CSV.read_bytes()).decode()
     if job.submit_exp:
-        exp_name = yaml.safe_load((REPO_ROOT / job.submit_exp).read_text(encoding="utf-8"))[
-            "experiment"
-        ]["name"]
         runner = SUBMIT_TEMPLATE.format(
             job=job_name,
             payload=payload,
             exp=job.submit_exp,
-            ckpt_dir=exp_name,
+            ckpt_dirs=json.dumps(submit_ckpt_dirs(job)),
             n_local=5,
             diag=job.submit_diag,
         )
