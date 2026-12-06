@@ -218,3 +218,57 @@ def test_load_volume_head_mode(tmp_path):
     assert "head_y0" not in info2 and plain[:, 16, 1].max() == 0
     with pytest.raises(ValueError):
         load_volume(d, n_slices=4, image_size=32, crop_mode="brain")
+
+
+SAGITTAL = [0.0, 1.0, 0.0, 0.0, 0.0, -1.0]
+
+
+def _write_minority(d, name, value, orientation, z=0.0):
+    write_slice(
+        d / name,
+        np.full((16, 20), value, np.uint16),
+        z=None,
+        instance=None,
+        ImagePositionPatient=[0.0, 0.0, float(z)],
+        ImageOrientationPatient=orientation,
+    )
+
+
+def test_clean_frames_drops_minority_orientation(tmp_path):
+    from rsna_aneurysm.dataio.volume import clean_frames
+
+    d = tmp_path / "s"
+    write_series(d, n=6)
+    _write_minority(d, "000a.dcm", 999, SAGITTAL)  # ファイル名の順で先頭に来る少数派
+    frames = list_frames(d)[0]
+    assert len(frames) == 7
+    assert _values(clean_frames(frames)) == [0, 10, 20, 30, 40, 50]
+
+
+def test_clean_frames_drops_duplicate_positions(tmp_path):
+    from rsna_aneurysm.dataio.volume import clean_frames
+
+    d = tmp_path / "s"
+    write_series(d, n=4)
+    write_slice(d / "dup.dcm", np.full((16, 20), 10, np.uint16), z=-47.5, instance=None)
+    kept = clean_frames(list_frames(d)[0])
+    assert len(kept) == 4
+    assert sorted(_values(kept)) == [0, 10, 20, 30]
+
+
+def test_clean_frames_keeps_everything_when_clean(tmp_path):
+    from rsna_aneurysm.dataio.volume import clean_frames
+
+    write_series(tmp_path / "s", n=5)
+    frames = list_frames(tmp_path / "s")[0]
+    assert _values(clean_frames(frames)) == _values(sort_frames(frames))
+
+
+def test_load_volume_clean_reports_dropped(tmp_path):
+    d = tmp_path / "s"
+    write_series(d, n=6)
+    _write_minority(d, "000a.dcm", 999, SAGITTAL)
+    _, info = load_volume(d, n_slices=4, image_size=8, clean=True)
+    assert info["n_dropped"] == 1 and info["n_frames"] == 6
+    _, info = load_volume(d, n_slices=4, image_size=8)
+    assert "n_dropped" not in info and info["n_frames"] == 7

@@ -4,6 +4,8 @@
 volume.crop: [上, 下, 左, 右]（割合）を設定すると、各スライスを切り出してからリサイズする（フォルダ名に入る）。
 volume.crop_mode: head なら、シリーズごとに頭の外枠を見つけ、crop をその外枠に対する割合として使う
 （フォルダ名に _head が入る。外枠は index.csv の head_* 列）。
+volume.clean_slices: true なら、向きが多数派と違うスライスと位置が重なったスライスを除いてから選ぶ
+（フォルダ名に _clean が入る。除いた枚数は index.csv の n_dropped 列）。
 結果の一覧: 同じフォルダの index.csv（status=ok / error、元のスライス数、元の画像サイズ、エラー内容）
 
 全データが必要なので、通常は Kaggle の CPU Notebook で実行する（GPU の時間を使わない）:
@@ -43,6 +45,7 @@ INDEX_FIELDS = [
     "head_y1",
     "head_x0",
     "head_x1",
+    "n_dropped",
 ]
 
 
@@ -59,6 +62,11 @@ def volume_crop_mode(cfg: Config) -> str:
     if mode not in CROP_MODES:
         raise ValueError(f"volume.crop_mode は {CROP_MODES} のどれかにしてください: {mode}")
     return mode
+
+
+def volume_clean(cfg: Config) -> bool:
+    """volume.clean_slices（向きが多数派と違うスライス・重なったスライスを除く）。無ければ False。"""
+    return bool((cfg.get("volume", {}) or {}).get("clean_slices", False))
 
 
 def volume_crop(cfg: Config) -> Crop | None:
@@ -84,19 +92,26 @@ def volume_dir(cfg: Config) -> Path:
     crop = volume_crop(cfg)
     if volume_crop_mode(cfg) == "head":
         name += "_head"
+    if volume_clean(cfg):
+        name += "_clean"
     if crop is not None:
         name += "_c" + "-".join(f"{round(v * 100):d}" for v in crop)
     return cfg.processed_root / name
 
 
 def preprocess_one(args: tuple) -> dict:
-    uid, series_dir, out_path, n_slices, image_size, crop, crop_mode = args
+    uid, series_dir, out_path, n_slices, image_size, crop, crop_mode, clean = args
     start = time.monotonic()
     row = {k: "" for k in INDEX_FIELDS}
     row["SeriesInstanceUID"] = uid
     try:
         vol, info = load_volume(
-            series_dir, n_slices=n_slices, image_size=image_size, crop=crop, crop_mode=crop_mode
+            series_dir,
+            n_slices=n_slices,
+            image_size=image_size,
+            crop=crop,
+            crop_mode=crop_mode,
+            clean=clean,
         )
         tmp = out_path.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, vol=vol)
@@ -124,6 +139,7 @@ def run_preprocess(
     n_slices, image_size = volume_params(cfg)
     crop = volume_crop(cfg)
     crop_mode = volume_crop_mode(cfg)
+    clean = volume_clean(cfg)
     series_root = find_data_root(cfg) / "series"
     if not series_root.is_dir():
         raise FileNotFoundError(f"series フォルダがありません: {series_root}")
@@ -138,11 +154,15 @@ def run_preprocess(
         out_path = out_dir / f"{uid}.npz"
         if out_path.exists() and not overwrite:
             continue
-        tasks.append((uid, series_root / uid, out_path, n_slices, image_size, crop, crop_mode))
+        tasks.append(
+            (uid, series_root / uid, out_path, n_slices, image_size, crop, crop_mode, clean)
+        )
     print(
         f"対象 {len(uids)} シリーズ（処理 {len(tasks)}、既存のため飛ばす {len(uids) - len(tasks)}）"
     )
-    print(f"保存先: {out_dir}（{n_slices}スライス × {image_size}px、切り出し {crop}、{crop_mode}）")
+    print(
+        f"保存先: {out_dir}（{n_slices}スライス × {image_size}px、切り出し {crop}、{crop_mode}、clean={clean}）"
+    )
 
     index_path = out_dir / "index.csv"
     new_file = not index_path.exists()

@@ -29,7 +29,12 @@ import pandas as pd
 
 from rsna_aneurysm.config import Config
 from rsna_aneurysm.dataio.volume import Crop, load_volume
-from rsna_aneurysm.preprocess import volume_crop, volume_crop_mode, volume_params
+from rsna_aneurysm.preprocess import (
+    volume_clean,
+    volume_crop,
+    volume_crop_mode,
+    volume_params,
+)
 
 CHECKPOINT_PATTERN = "fold*.pt"
 
@@ -84,6 +89,7 @@ class Predictor:
         crop: Crop | None = None,
         tta_flip: bool = False,
         crop_mode: str = "image",
+        clean: bool = False,
     ):
         if not models:
             raise ValueError("モデルが1つもありません")
@@ -96,6 +102,7 @@ class Predictor:
         self.image_size = image_size
         self.crop = crop  # 学習の前処理と同じ切り出し（volume.crop）
         self.crop_mode = crop_mode  # volume.crop_mode（head なら頭の外枠に対する割合）
+        self.clean = clean  # volume.clean_slices（向きが違う・重なったスライスを除く）
         # 左右反転の TTA（反転しても予測し、ラベルの左右を入れ替えて平均。左右の軸が不明なシリーズはしない）
         self.tta_flip = tta_flip
         # DICOM を並行に読むスレッド数（ディスクの応答待ちを重ねる。結果は 1 と同じ）
@@ -123,6 +130,7 @@ class Predictor:
             n_workers=n_workers,
             crop=volume_crop(cfg),
             crop_mode=volume_crop_mode(cfg),
+            clean=volume_clean(cfg),
             tta_flip=bool((cfg.get("predict") or {}).get("tta_flip", False)),
         )
 
@@ -144,6 +152,7 @@ class Predictor:
                 n_workers=self.n_workers,
                 crop=self.crop,
                 crop_mode=self.crop_mode,
+                clean=self.clean,
             )
         except Exception as e:  # 1シリーズの失敗で全体を止めない（提出が失敗しないように）
             return self.prior.copy(), f"{type(e).__name__}: {e}"[:300]

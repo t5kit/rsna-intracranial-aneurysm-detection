@@ -148,6 +148,52 @@ def sort_frames(frames: list[Frame]) -> list[Frame]:
     return sorted(frames, key=lambda f: (f.path.name, f.frame_index or 0))
 
 
+def orientation_key(ori: np.ndarray | None) -> str:
+    """向きをまとめる鍵（法線を 0.1 刻みで丸める。符号の違いは同じ面とみなす。audit と同じ）。"""
+    if ori is None:
+        return ""
+    normal = np.cross(ori[:3], ori[3:])
+    if np.linalg.norm(normal) == 0:
+        return ""
+    normal = normal / np.linalg.norm(normal)
+    if normal[np.argmax(np.abs(normal))] < 0:
+        normal = -normal
+    return ",".join(f"{v:.1f}" for v in normal + 0.0)
+
+
+def clean_frames(frames: list[Frame]) -> list[Frame]:
+    """向きが多数派と違うフレームと、位置が重なったフレームを除き、位置順に並べて返す。
+
+    向きが混ざると、違う面の画像が位置順の途中に入ってしまう（audit の mixed_orientation）。
+    向きが読めないフレームは、向きが読めるフレームがあれば除く。全部除かれそうなら元のまま返す。
+    """
+    keys = [orientation_key(f.orientation) for f in frames]
+    counts: dict[str, int] = {}
+    for k in keys:
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+    if counts:
+        major = max(counts, key=lambda k: counts[k])
+        kept = [f for f, k in zip(frames, keys, strict=True) if k == major]
+    else:
+        kept = list(frames)
+    kept = sort_frames(kept)  # 多数派の向きの法線で並べる（少数派が先頭だと並びが崩れるため）
+    ori = next((f.orientation for f in kept if f.orientation is not None), None)
+    if ori is not None and all(f.position is not None for f in kept):
+        normal = np.cross(ori[:3], ori[3:])
+        if np.linalg.norm(normal) > 0:
+            normal = normal / np.linalg.norm(normal)
+            deduped: list[Frame] = []
+            last = None
+            for f in kept:  # 並べ替え済みなので、重なりは隣どうし
+                p = float(np.dot(f.position, normal))
+                if last is None or abs(p - last) >= 1e-3:
+                    deduped.append(f)
+                    last = p
+            kept = deduped
+    return kept if kept else sort_frames(frames)
+
+
 def select_indices(n_total: int, n: int | None) -> np.ndarray:
     """0..n_total-1 から等間隔に n 個選ぶ（n_total < n なら重複して埋める）。None なら全部。"""
     if n is None:
@@ -281,6 +327,7 @@ def load_volume(
     n_workers: int = 1,
     crop: Crop | None = None,
     crop_mode: str = "image",
+    clean: bool = False,
 ) -> tuple[np.ndarray, dict]:
     """(Z, image_size, image_size) の uint8 ボリュームと、件数などの情報を返す。
 
@@ -288,13 +335,16 @@ def load_volume(
     crop があれば、各スライスを割合で切り出してからリサイズ・正規化する（orig_h / orig_w は切り出す前の大きさ）。
     crop_mode="head" なら、シリーズごとに頭の外枠（head_bbox）を見つけ、crop はその外枠に対する割合として使う
     （None なら外枠そのもの）。外枠は info の head_y0 / head_y1 / head_x0 / head_x1（画像に対する割合）に入る。
+    clean=True なら、向きが多数派と違うフレームと位置が重なったフレームを除いてから選ぶ（clean_frames）。
+    除いた枚数は info の n_dropped に入り、n_frames は除いたあとの枚数になる。
     """
     if crop_mode not in CROP_MODES:
         raise ValueError(f"crop_mode は {CROP_MODES} のどれかにしてください: {crop_mode}")
     frames, errors = list_frames(series_dir, n_workers=n_workers)
     if not frames:
         raise ValueError(f"読めるスライスがありません（エラー {len(errors)} 件）")
-    frames = sort_frames(frames)
+    n_before = len(frames)
+    frames = clean_frames(frames) if clean else sort_frames(frames)
     chosen = [frames[i] for i in select_indices(len(frames), n_slices)]
     slices = read_frames(chosen, n_workers=n_workers)
     info = {
@@ -304,6 +354,8 @@ def load_volume(
         "orig_w": int(slices[0].shape[1]),
         "lr_axis": series_lr_axis(frames),
     }
+    if clean:
+        info["n_dropped"] = n_before - len(frames)
     if crop_mode == "head":
         box = head_bbox(slices)
         info.update(

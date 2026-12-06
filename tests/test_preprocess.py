@@ -103,3 +103,17 @@ def test_preprocess_head_mode_folder_and_index(tmp_path, monkeypatch, labels):
     idx = pd.read_csv(out_dir / "index.csv")
     assert idx["status"].tolist() == ["ok"]
     assert {"head_y0", "head_y1", "head_x0", "head_x1"} <= set(idx.columns)
+
+
+def test_preprocess_clean_folder_and_index(tmp_path, monkeypatch, labels):
+    import pandas as pd
+
+    exp, uids = _setup(tmp_path, monkeypatch, labels)
+    cfg = yaml.safe_load(exp.read_text())
+    cfg["volume"]["clean_slices"] = True
+    exp.write_text(yaml.safe_dump(cfg))
+    assert main(["preprocess", "--exp", str(exp), "--limit", "1"]) == 0
+    out_dir = tmp_path / "processed" / "volumes_z4_s32_clean"
+    assert (out_dir / f"{uids[0]}.npz").exists()
+    idx = pd.read_csv(out_dir / "index.csv")
+    assert idx["status"].tolist() == ["ok"] and idx["n_dropped"].tolist() == [0]

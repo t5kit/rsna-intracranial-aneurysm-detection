@@ -43,6 +43,7 @@ PAYLOAD_PATHS = [
     "scripts/diag_memory.py",
     "scripts/profile_predict.py",
     "scripts/eval_tta.py",
+    "scripts/eval_clean.py",
 ]
 COMPETITION = "rsna-intracranial-aneurysm-detection"
 SMALL_FILES = r".*\.(log|txt|json|jsonl|csv)$"
@@ -81,6 +82,7 @@ EXP013 = "configs/exp/exp013_cnn25d_z96_gauss_aug.yaml"
 EXP014 = "configs/exp/exp014_cnn25d_z96_gru2stage.yaml"
 EXP015 = "configs/exp/exp015_cnn25d_z96_headcrop.yaml"
 EXP016 = "configs/exp/exp016_cnn25d_z96_headcrop_gru2stage.yaml"
+EXP017 = "configs/exp/exp017_cnn25d_z96_headcrop_b3.yaml"
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -348,6 +350,14 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    "train-exp017": Job(
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP017)],
+        description="exp017 の学習（exp015 の画像のモデルを EfficientNet-B3 に、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(7 * 3600),  # exp015（B2）は 168分。B3 は 1.3〜1.5 倍の見込み
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
     "train-exp016": Job(
         commands=[
             ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
@@ -448,6 +458,13 @@ JOBS: dict[str, Job] = {
         description="左右反転の TTA が効くか、fold 0 の検証データで確かめる（exp009 の重み、CPU）",
         timeout_sec=6 * 3600,
         input_jobs=["train-exp009", "preprocess-crop", "series-geometry"],
+        with_folds=True,
+    ),
+    "eval-clean-exp016": Job(
+        commands=[["python", "scripts/eval_clean.py", EXP016, KAGGLE_PATHS[1]]],
+        description="スライスの掃除で予測が変わるかを、向きが混ざった・位置が重なったシリーズだけで確かめる（exp016 の重み、CPU）",
+        timeout_sec=2 * 3600,
+        input_jobs=["train-exp016", "train-exp016-f1234", "audit-series"],
         with_folds=True,
     ),
     "diag-memory": Job(
