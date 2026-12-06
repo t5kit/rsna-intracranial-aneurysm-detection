@@ -319,5 +319,14 @@
   - **Right ACA は −0.145**（exp014 でも −0.118）。2段階 GRU で毎回大きく下がる。fold 0 の Right ACA の陽性が少ないせいか、GRU の癖かは未確認
   - fp16 の NaN は 0 回
   - → 5 fold は exp015（1段目）＋ exp016（2段目）の形で回す。2段目の重みの場所は fold{fold}.pt（fold ごとに置き換え）
+- **exp015 / exp016 の 5 fold（2026-12-05〜06）**
+  - 1段目 exp015：fold 0〜4 = 0.7884 / 0.7697 / 0.7877 / 0.8155 / 0.7914（平均 0.7905）。fold 1・3 の OOF は上書きで残らなかった（fold ごとの oof_fold{k}.csv を残すように直した）
+  - 2段目 exp016：fold 0〜4 = 0.7940 / 0.7740 / 0.8048 / 0.8178 / 0.8042。**5 fold の OOF をまとめた CV：0.799**（exp009 の 5fold CV 0.768 より +0.031）
+    - どの fold でも 2段目が 1段目より上（+0.002〜+0.017）
+    - +0.031 は exp010〜exp016 の改善の積み重ね（fold 0 で 0.762 → 0.794 と同じ幅）なので、急な跳ね上がりではない
+  - 部位（5 fold）：Present 0.813、AComm 0.911、Right MCA 0.879、Left MCA 0.863、Basilar Tip 0.843。
+    低いのは Right Supraclinoid ICA 0.704、Right ACA 0.707、Other Posterior 0.710、Right Infraclinoid ICA 0.710
+  - Right ACA 0.707 と Left ACA 0.816 の差は 5 fold でも残る（fold 0 だけの偶然ではない）
+  - GPU：1段目 4 fold 約 11時間（2 つ同時）、2段目 4 fold 約 4.7時間
 
 ## 効かなかったこと
