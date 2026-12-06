@@ -417,6 +417,23 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    # exp017（B3）の残りの fold（fold 0 は train-exp017）。exp016 とのアンサンブル用
+    "train-exp017-f12": Job(
+        commands=[[*_train(EXP017)[0], "--folds", "1"], [*_train(EXP017)[0], "--folds", "2"]],
+        description="exp017 の学習（B3、fold 1・2、別々のプロセス、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(11.5 * 3600),  # fold 0 は 268分。2 fold で約 9時間
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp017-f34": Job(
+        commands=[[*_train(EXP017)[0], "--folds", "3"], [*_train(EXP017)[0], "--folds", "4"]],
+        description="exp017 の学習（B3、fold 3・4、別々のプロセス、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(11.5 * 3600),  # fold 0 は 268分。2 fold で約 9時間
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
     # exp016 の残りの fold（fold 0 は train-exp016）。1段目は train-exp015-f12 / -f34 の fold{1..4}.pt
     "train-exp016-f1234": Job(
         commands=[
