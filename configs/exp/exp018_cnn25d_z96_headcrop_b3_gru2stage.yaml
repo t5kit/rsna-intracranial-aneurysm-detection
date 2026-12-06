@@ -1,0 +1,55 @@
+# exp017（B3 の 1段目）の上に、exp016 と同じ 2段階の GRU を重ねる（exp016 の B2 → B3 版）。
+#   1段目：exp017 で学習した encoder（fold0.pt）を読み込み、固定する（BatchNorm も固定）
+#   2段目：スライス方向の双方向 GRU ＋ max と、頭の部分だけを学習する
+# 比べる相手：exp016（B2 の 2段階）fold 0 = 0.7940。exp017 は exp015 より +0.003（0.7884 → 0.7915）
+# 入力：train-exp017 の出力の exp017_cnn25d_z96_headcrop_b3/fold0.pt（ジョブが /kaggle/working/stage1/ にリンクを作る）
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp018_cnn25d_z96_headcrop_b3_gru2stage.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp018_cnn25d_z96_headcrop_b3_gru2stage
+  description: exp017（B3）の encoder を固定して、双方向 GRU と頭だけを学習する（2段階）
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop_mode: head
+  crop: [0.18, 0.72, 0.17, 0.83]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b3
+    pretrained: true
+    pooling: gru
+    init_encoder_from: "/kaggle/working/stage1/fold{fold}.pt"  # {fold} は学習する fold の番号に置き換わる
+    freeze_encoder: true
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    scale_range: 0.15
+    shift_frac: 0.08
+    affine_prob: 0.5
+    contrast: 0.2
+    brightness: 0.1
+    intensity_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true
