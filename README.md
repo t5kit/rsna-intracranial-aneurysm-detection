@@ -3,7 +3,7 @@
 [RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection)（Kaggle 2025）の解法です。
 前処理・学習・推論を、`pip install` したあと、それぞれコマンド1つで実行できます。
 
-> 開発中です。現在のベストは 2.5D CNN（EfficientNet-B2、頭の外枠に合わせた切り出し、強めのデータ拡張、GRU を後から学習する2段階、左右反転の TTA）で、5fold CV は 0.799（TTA なし）、Kaggle の Private LB は 0.793 です（詳しくは「結果」を参照）。
+> 開発中です。現在のベストは 2.5D CNN 2 種類の平均です。1 つは EfficientNet-B2 で、GRU を後から学習する2段階にしたもの、もう 1 つは EfficientNet-B3 で、1段のものです。どちらも頭の外枠に合わせた切り出しと強めのデータ拡張を使い、推論では左右反転の TTA をかけます。5fold CV は 0.813（TTA なし）、Kaggle の Private LB は 0.801 です（詳しくは「結果」を参照）。
 
 ## タスクと評価
 
@@ -111,7 +111,9 @@ fold 0 のスコア（評価指標は上の「タスクと評価」のとおり�
 | exp013 | データ拡張を強める（拡大縮小・ずらし・明るさ、TTA なし） | 0.783 |
 | exp014 | exp013 の画像の部分を固定し、GRU だけを後から学習（2段階） | 0.786 |
 | exp015 | 切り出しをシリーズごとの頭の外枠に合わせる（exp013 から。1段） | 0.788 |
-| exp016 | exp015 の画像の部分を固定し、GRU だけを後から学習（2段階） | **0.794**（5fold CV **0.799**） |
+| exp016 | exp015 の画像の部分を固定し、GRU だけを後から学習（2段階） | 0.794（5fold CV 0.799） |
+| exp017 | exp015 を EfficientNet-B3 に（1段） | 0.792（5fold CV 0.794） |
+| exp016 ＋ exp017 | 2 つの確率の平均 | **0.811**（5fold CV **0.813**） |
 
 Kaggle への提出（コンペ終了後の Late Submission、どれも左右反転の TTA つき）：
 
@@ -119,7 +121,8 @@ Kaggle への提出（コンペ終了後の Late Submission、どれも左右反
 |---|---|---|---|
 | exp009 | fold 0 の1つ | 0.694 | 0.737 |
 | exp009 | 5 fold の平均 | 0.732 | 0.768 |
-| exp016 | 5 fold の平均 | **0.766** | **0.793** |
+| exp016 | 5 fold の平均 | 0.766 | 0.793 |
+| exp016 ＋ exp017 | 5 fold × 2 の平均 | **0.773** | **0.801** |
 
 方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
 
