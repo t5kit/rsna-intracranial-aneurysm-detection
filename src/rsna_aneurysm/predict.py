@@ -90,6 +90,7 @@ class Predictor:
         tta_flip: bool = False,
         crop_mode: str = "image",
         clean: bool = False,
+        model_weights: list[float] | None = None,
     ):
         if not models:
             raise ValueError("モデルが1つもありません")
@@ -98,6 +99,12 @@ class Predictor:
             if list(m.labels) != self.labels:
                 raise ValueError("モデルごとにラベルの並びが違います")
         self.models = models
+        # モデルごとの重み（アンサンブルで実験ごとに重みを変えるとき）。None なら同じ重み
+        if model_weights is None:
+            model_weights = [1.0] * len(models)
+        if len(model_weights) != len(models) or min(model_weights) <= 0:
+            raise ValueError("model_weights はモデルと同じ数の正の値にしてください")
+        self.model_weights = [float(w) for w in model_weights]
         self.n_slices = n_slices
         self.image_size = image_size
         self.crop = crop  # 学習の前処理と同じ切り出し（volume.crop）
@@ -108,7 +115,15 @@ class Predictor:
         # DICOM を並行に読むスレッド数（ディスクの応答待ちを重ねる。結果は 1 と同じ）
         self.n_workers = n_workers
         # 読み込みに失敗したシリーズに返す値
-        self.prior = np.mean([np.asarray(m.prior, dtype=np.float64) for m in models], axis=0)
+        self.prior = np.average(
+            [np.asarray(m.prior, dtype=np.float64) for m in models],
+            axis=0,
+            weights=self.model_weights,
+        )
+
+    @property
+    def total_weight(self) -> float:
+        return float(sum(self.model_weights))
 
     @classmethod
     def from_config(
@@ -140,7 +155,7 @@ class Predictor:
             preds = [m.predict_volumes(vol[None], lr_axes=[lr_axis])[0] for m in self.models]
         else:
             preds = [m.predict_volumes(vol[None])[0] for m in self.models]
-        return np.mean(preds, axis=0)
+        return np.average(preds, axis=0, weights=self.model_weights)
 
     def predict_series_status(self, series_dir: Path) -> tuple[np.ndarray, str]:
         """(確率, エラー内容)。読めなかったら学習データの陽性率を返し、エラー内容を添える。"""
@@ -164,8 +179,82 @@ class Predictor:
         return pd.Series(probs, index=self.labels)
 
 
+class EnsemblePredictor:
+    """前処理の設定が違う Predictor をまとめて、重みつきで平均する。
+
+    Predictor ごとに DICOM を読み直す（設定が同じモデルは1つの Predictor にまとめておくと、読むのは1回で済む）。
+    Predictor の重みは、その中のモデルの重みの合計（total_weight）。全部のモデルの重みつき平均と同じになる。
+    1つの Predictor で読めなかったときは、その Predictor の分を陽性率で埋める。
+    """
+
+    def __init__(self, predictors: list[Predictor]):
+        if not predictors:
+            raise ValueError("Predictor が1つもありません")
+        self.labels = list(predictors[0].labels)
+        for p in predictors[1:]:
+            if list(p.labels) != self.labels:
+                raise ValueError("Predictor ごとにラベルの並びが違います")
+        self.predictors = predictors
+        self.weights = [p.total_weight for p in predictors]
+        self.prior = np.average([p.prior for p in predictors], axis=0, weights=self.weights)
+
+    def predict_series_status(self, series_dir: Path) -> tuple[np.ndarray, str]:
+        probs, errors = [], []
+        for p in self.predictors:
+            pr, err = p.predict_series_status(series_dir)
+            probs.append(pr)
+            if err:
+                errors.append(err)
+        return np.average(probs, axis=0, weights=self.weights), "; ".join(errors)[:300]
+
+    def predict_series(self, series_dir: Path) -> pd.Series:
+        probs, _ = self.predict_series_status(series_dir)
+        return pd.Series(probs, index=self.labels)
+
+
+def build_ensemble(
+    entries: list[tuple[Config, list[str | Path], float]],
+    *,
+    device: str = "auto",
+    n_workers: int = 8,
+) -> Predictor | EnsemblePredictor:
+    """(設定, 重みのファイル, 実験の重み) の並びから、重みつきで平均する推論器を作る。
+
+    実験の重みは、その実験の fold のモデルに等しく分ける（5 fold で重み 0.4 なら、1つ 0.08）。
+    前処理の設定（と左右反転の TTA）が同じ実験は1つの Predictor にまとめる。全部同じなら Predictor を返す。
+    """
+    groups: dict[tuple, dict] = {}
+    for cfg, checkpoints, weight in entries:
+        if weight <= 0:
+            raise ValueError(f"実験の重みは正の値にしてください: {weight}")
+        paths = find_checkpoints(cfg, checkpoints)
+        print(
+            f"{cfg.experiment_name}（重み {weight}）: {len(paths)} 個 {[str(p) for p in paths]}",
+            flush=True,
+        )
+        n_slices, image_size = volume_params(cfg)
+        settings = dict(
+            n_slices=n_slices,
+            image_size=image_size,
+            crop=volume_crop(cfg),
+            crop_mode=volume_crop_mode(cfg),
+            clean=volume_clean(cfg),
+            tta_flip=bool((cfg.get("predict") or {}).get("tta_flip", False)),
+        )
+        key = tuple(settings.values())
+        g = groups.setdefault(key, {"settings": settings, "models": [], "weights": []})
+        g["models"] += load_models(cfg, paths, device=device)
+        g["weights"] += [weight / len(paths)] * len(paths)
+    predictors = [
+        Predictor(g["models"], n_workers=n_workers, model_weights=g["weights"], **g["settings"])
+        for g in groups.values()
+    ]
+    print(f"前処理の設定 {len(predictors)} 種類", flush=True)
+    return predictors[0] if len(predictors) == 1 else EnsemblePredictor(predictors)
+
+
 def run_predict(
-    predictor: Predictor,
+    predictor: Predictor | EnsemblePredictor,
     series_root: Path,
     *,
     ids: list[str] | None = None,
@@ -209,7 +298,7 @@ def submission_columns(cfg: Config) -> list[str]:
 
 
 def kaggle_predict_fn(
-    predictor: Predictor | Callable[[], Predictor],
+    predictor: Predictor | EnsemblePredictor | Callable[[], Predictor | EnsemblePredictor],
     *,
     shared_dir: str | Path | None = None,
     series_timeout: float | None = 60.0,
@@ -241,12 +330,13 @@ def kaggle_predict_fn(
     state: dict = {"skipped_timeout": 0, "skipped_budget": 0}
     start = clock()
 
-    def get() -> Predictor:
+    def get() -> Predictor | EnsemblePredictor:
         if "p" not in state:
-            state["p"] = predictor if isinstance(predictor, Predictor) else predictor()
+            ready = isinstance(predictor, (Predictor, EnsemblePredictor))
+            state["p"] = predictor if ready else predictor()
         return state["p"]
 
-    def run_with_timeout(p: Predictor, path: Path) -> np.ndarray | None:
+    def run_with_timeout(p: Predictor | EnsemblePredictor, path: Path) -> np.ndarray | None:
         if series_timeout is None:
             return p.predict_series(path).to_numpy()
         result: list[np.ndarray] = []

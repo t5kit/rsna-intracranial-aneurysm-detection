@@ -11,7 +11,14 @@ from dicom_fakes import write_series
 from rsna_aneurysm import models
 from rsna_aneurysm.cli import main
 from rsna_aneurysm.config import load_config
-from rsna_aneurysm.predict import Predictor, find_checkpoints, kaggle_predict_fn, run_predict
+from rsna_aneurysm.predict import (
+    EnsemblePredictor,
+    Predictor,
+    build_ensemble,
+    find_checkpoints,
+    kaggle_predict_fn,
+    run_predict,
+)
 
 
 class FakeModel:
@@ -275,3 +282,83 @@ def test_kaggle_predict_fn_reorders_columns(tmp_path, labels):
     assert list(out.columns) == OFFICIAL_ORDER
     for c in OFFICIAL_ORDER:  # 値は名前どおりに付いたまま
         assert out[c].iloc[0] == labels.index(c)
+
+
+def test_predictor_model_weights(tmp_path, labels):
+    write_series(tmp_path / "s", n=6, shape=(16, 20))
+    a, b = FakeModel(labels, 1.0, prior=0.1), FakeModel(labels, 3.0, prior=0.3)
+    pa = Predictor([a], n_slices=4, image_size=8).predict_series(tmp_path / "s")
+    pred = Predictor([a, b], n_slices=4, image_size=8, model_weights=[3, 1])
+    np.testing.assert_allclose(pred.predict_series(tmp_path / "s"), pa * (3 + 3) / 4)
+    np.testing.assert_allclose(pred.prior, 0.15)
+    assert pred.total_weight == 4
+    with pytest.raises(ValueError, match="model_weights"):
+        Predictor([a, b], n_slices=4, image_size=8, model_weights=[1])
+
+
+def test_ensemble_predictor_weights_and_settings(tmp_path, labels):
+    """前処理の違う Predictor を、中のモデルの重みの合計で平均する。"""
+    write_series(tmp_path / "s", n=6, shape=(16, 20))
+    a, b = FakeModel(labels, 1.0, prior=0.1), FakeModel(labels, 1.0, prior=0.3)
+    p4 = Predictor([a], n_slices=4, image_size=8, model_weights=[0.8])
+    p6 = Predictor([b], n_slices=6, image_size=12, model_weights=[0.2])
+    ens = EnsemblePredictor([p4, p6])
+    want = 0.8 * p4.predict_series(tmp_path / "s") + 0.2 * p6.predict_series(tmp_path / "s")
+    np.testing.assert_allclose(ens.predict_series(tmp_path / "s"), want)
+    np.testing.assert_allclose(ens.prior, 0.14)
+    assert a.shapes[-1] == (1, 4, 8, 8) and b.shapes[-1] == (1, 6, 12, 12)
+
+    (tmp_path / "empty").mkdir()
+    probs, err = ens.predict_series_status(tmp_path / "empty")
+    np.testing.assert_allclose(probs, ens.prior)
+    assert err
+
+    with pytest.raises(ValueError, match="ラベル"):
+        EnsemblePredictor([p4, Predictor([FakeModel(labels[::-1])], n_slices=4, image_size=8)])
+
+
+def test_build_ensemble_groups_by_volume_settings(tmp_path, labels, monkeypatch):
+    monkeypatch.setitem(models.MODELS, "fake", FakeModel)
+
+    def make(name, n_slices, n_folds):
+        exp = tmp_path / f"{name}.yaml"
+        exp.write_text(
+            yaml.safe_dump(
+                {
+                    "experiment": {"name": name},
+                    "volume": {"n_slices": n_slices, "image_size": 8},
+                    "model": {"type": "fake"},
+                }
+            )
+        )
+        d = tmp_path / name
+        d.mkdir()
+        for k in range(n_folds):
+            (d / f"fold{k}.pt").write_text(yaml.safe_dump({"labels": labels}))
+        return load_config(exp), [d]
+
+    a, b, c = make("a", 4, 2), make("b", 4, 2), make("c", 6, 3)
+    same = build_ensemble([(*a, 1.0), (*b, 1.0)])
+    assert isinstance(same, Predictor) and len(same.models) == 4
+    assert same.model_weights == [0.5] * 4
+
+    ens = build_ensemble([(*a, 0.4), (*b, 0.4), (*c, 0.2)])
+    assert isinstance(ens, EnsemblePredictor)
+    assert [len(p.models) for p in ens.predictors] == [4, 3]
+    np.testing.assert_allclose(ens.weights, [0.8, 0.2])
+    np.testing.assert_allclose(ens.predictors[1].model_weights, [0.2 / 3] * 3)
+    with pytest.raises(ValueError, match="重み"):
+        build_ensemble([(*a, 0.0)])
+
+
+def test_kaggle_predict_fn_accepts_ensemble(tmp_path, labels):
+    write_series(tmp_path / "s", n=5)
+    ens = EnsemblePredictor(
+        [
+            Predictor([FakeModel(labels)], n_slices=4, image_size=8),
+            Predictor([FakeModel(labels)], n_slices=6, image_size=8),
+        ]
+    )
+    fn = kaggle_predict_fn(ens, columns=OFFICIAL_ORDER)
+    out = fn(str(tmp_path / "s"))
+    assert list(out.columns) == OFFICIAL_ORDER and len(out) == 1

@@ -58,9 +58,11 @@ class Job:
     with_folds: bool = False  # 手元の folds.csv を埋め込む（非公開 Notebook にだけ送る）
     # 提出用ノートブック：この実験の重み（input_jobs の出力の fold*.pt）で評価用 API のサーバーを立てる
     submit_exp: str | None = None
-    # アンサンブル：submit_exp に加えて、これらの実験の重み（outputs/<実験名>/fold*.pt）も読み、全部を同じ重みで平均する。
-    # 前処理（volume の設定）は submit_exp と同じでなければならない
+    # アンサンブル：submit_exp に加えて、これらの実験の重み（outputs/<実験名>/fold*.pt）も読んで平均する。
+    # 前処理（volume の設定）が違う実験も混ぜられる（設定ごとに DICOM を読み直す）
     submit_extra_exps: list[str] = field(default_factory=list)
+    # 実験ごとの重み（設定ファイルのパス → 重み）。書いていない実験は 1。実験の重みは fold のモデルに等しく分ける
+    submit_weights: dict[str, float] = field(default_factory=dict)
     # 時間切れの原因を調べる提出用：推論をせず陽性率だけを返す。"rmtree" は毎回 /kaggle/shared を消す（今と同じ）、
     # "keep" は消さない
     submit_diag: str = ""
@@ -94,6 +96,9 @@ ENS016_017_INPUTS = [
     "train-exp017-f12",
     "train-exp017-f34",
 ]
+ENS016_017_009_INPUTS = [*ENS016_017_INPUTS, "train-exp009", "train-exp009-f12", "train-exp009-f34"]
+# OOF で決めた重み（2026-12-08）：(exp016 ＋ exp017) / 2 × 0.8 ＋ exp009 × 0.2 → CV 0.8174（今の提出は 0.8132）
+ENS016_017_009_WEIGHTS = {EXP016: 0.4, EXP017: 0.4, EXP009: 0.2}
 
 
 def _train(exp: str) -> list[list[str]]:
@@ -757,6 +762,18 @@ JOBS: dict[str, Job] = {
         submit_exp=EXP016,
         submit_extra_exps=[EXP017],
     ),
+    "submit-ens016-017-009": Job(
+        commands=[],
+        description="提出用ノートブック（exp016・exp017・exp009 の 5 fold ずつ、重み 0.4 / 0.4 / 0.2・左右反転の TTA、"
+        "exp009 だけ前処理が違うので DICOM を2回読む、インターネットなし、GPU T4）。提出は人間の許可を取ってから",
+        gpu=True,
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=ENS016_017_009_INPUTS,
+        submit_exp=EXP016,
+        submit_extra_exps=[EXP017, EXP009],
+        submit_weights=ENS016_017_009_WEIGHTS,
+    ),
     **{
         f"submit-diag-{d}": Job(
             commands=[],
@@ -883,7 +900,7 @@ import base64, glob, io, os, sys, tarfile
 
 PAYLOAD = "{payload}"
 EXP = "{exp}"
-CKPT_NAMES = {ckpt_dirs}
+ENTRIES = {entries}  # 混ぜる実験：設定ファイル・重みのフォルダ名（実験名）・実験の重み
 N_LOCAL = {n_local}
 WORK = "/tmp/repo"
 
@@ -906,7 +923,7 @@ sys.path.insert(0, comp_dir)
 import kaggle_evaluation.rsna_inference_server  # noqa: E402
 
 from rsna_aneurysm.config import load_config  # noqa: E402
-from rsna_aneurysm.predict import Predictor, kaggle_predict_fn, submission_columns  # noqa: E402
+from rsna_aneurysm.predict import build_ensemble, kaggle_predict_fn, submission_columns  # noqa: E402
 
 os.chdir(WORK)  # configs/base.yaml を相対パスで読むため
 cfg = load_config(EXP, paths="configs/paths/kaggle.yaml")
@@ -914,12 +931,17 @@ cfg = load_config(EXP, paths="configs/paths/kaggle.yaml")
 
 def make_predictor():
     # 学習ジョブの出力 outputs/<実験名>/fold*.pt を探す（コンペのデータの下は大きいので入らない）
-    ckpts = []
+    ckpts = {{e["name"]: [] for e in ENTRIES}}
     for root, dirs, files in os.walk("/kaggle/input"):
         dirs[:] = sorted(d for d in dirs if os.path.join(root, d) != comp_dir)
-        if os.path.basename(root) in CKPT_NAMES:
-            ckpts += [os.path.join(root, f) for f in sorted(files) if f.startswith("fold") and f.endswith(".pt")]
-    return Predictor.from_config(cfg, ckpts)
+        name = os.path.basename(root)
+        if name in ckpts:
+            ckpts[name] += [os.path.join(root, f) for f in sorted(files) if f.startswith("fold") and f.endswith(".pt")]
+    entries = [
+        (load_config(e["exp"], paths="configs/paths/kaggle.yaml"), ckpts[e["name"]], e["weight"])
+        for e in ENTRIES
+    ]
+    return build_ensemble(entries)
 
 
 # 時間の上限：1シリーズ 60秒、全体 7.5時間（超えたら陽性率を返し、実行時間の制限を必ず守る）
@@ -991,24 +1013,22 @@ def build_payload() -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def submit_ckpt_dirs(job: Job) -> list[str]:
-    """提出で重みを探すフォルダ名（実験名）の一覧。アンサンブルなら前処理の設定が同じかも確かめる。"""
+def submit_entries(job: Job) -> list[dict]:
+    """提出で混ぜる実験の一覧（設定ファイル・重みを探すフォルダ名＝実験名・実験の重み）。"""
     from rsna_aneurysm.config import load_config
-    from rsna_aneurysm.preprocess import volume_clean, volume_crop, volume_crop_mode, volume_params
 
-    def volume_key(cfg):
-        return volume_params(cfg), volume_crop(cfg), volume_crop_mode(cfg), volume_clean(cfg)
-
-    base = load_config(REPO_ROOT / job.submit_exp)
-    names = [base.experiment_name]
-    for extra in job.submit_extra_exps:
-        cfg = load_config(REPO_ROOT / extra)
-        if volume_key(cfg) != volume_key(base):
-            raise SystemExit(
-                f"前処理の設定が {job.submit_exp} と違うので一緒に推論できません: {extra}"
-            )
-        names.append(cfg.experiment_name)
-    return names
+    exps = [job.submit_exp, *job.submit_extra_exps]
+    unknown = set(job.submit_weights) - set(exps)
+    if unknown:
+        raise SystemExit(f"submit_weights に混ぜない実験があります: {sorted(unknown)}")
+    entries = []
+    for exp in exps:
+        weight = float(job.submit_weights.get(exp, 1.0))
+        if weight <= 0:
+            raise SystemExit(f"実験の重みは正の値にしてください: {exp}={weight}")
+        name = load_config(REPO_ROOT / exp).experiment_name
+        entries.append({"exp": exp, "name": name, "weight": weight})
+    return entries
 
 
 def build(job_name: str) -> Path:
@@ -1026,7 +1046,7 @@ def build(job_name: str) -> Path:
             job=job_name,
             payload=payload,
             exp=job.submit_exp,
-            ckpt_dirs=json.dumps(submit_ckpt_dirs(job)),
+            entries=json.dumps(submit_entries(job), ensure_ascii=False),
             n_local=5,
             diag=job.submit_diag,
         )

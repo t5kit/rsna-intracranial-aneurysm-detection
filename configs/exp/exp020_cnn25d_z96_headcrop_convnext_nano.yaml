@@ -1,0 +1,52 @@
+# exp017 からの変更は1つ：画像のモデルを EfficientNet-B3 → ConvNeXt-nano にする（1段目）。
+#   ねらい：アンサンブルの3つめ。OOF では、似たモデル（exp015、exp016 の1段目）を足すと下がり、
+#   前処理の違う exp009 を重み 0.2 で足すと上がった（2026-12-08）。違う系統のモデルで、予測のばらつきを変える。
+#   学習率などは exp017 のまま（ConvNeXt には高めかもしれない。fold 0 の学習の様子を見て判断する）。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp020_cnn25d_z96_headcrop_convnext_nano.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp020_cnn25d_z96_headcrop_convnext_nano
+  description: exp017 の画像のモデルを ConvNeXt-nano にする
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop_mode: head
+  crop: [0.18, 0.72, 0.17, 0.83]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: convnext_nano
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    scale_range: 0.15
+    shift_frac: 0.08
+    affine_prob: 0.5
+    contrast: 0.2
+    brightness: 0.1
+    intensity_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true

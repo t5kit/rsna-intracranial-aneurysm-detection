@@ -1,0 +1,51 @@
+# exp017 からの変更は1つ：エポック数を 8 → 6 にする（1段目、B3）。
+#   exp017 の fold 0 は 6 エポック目の検証が最もよく（0.7973）、8 エポック目は 0.7915 だった。
+#   学習率の予定（OneCycle）もエポック数に合わせて縮む。GPU の時間は exp017 の約 3/4（1 fold 約 3時間）。
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp019_cnn25d_z96_headcrop_b3_6ep.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp019_cnn25d_z96_headcrop_b3_6ep
+  description: exp017 のエポック数を 6 にする
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop_mode: head
+  crop: [0.18, 0.72, 0.17, 0.83]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b3
+    pretrained: true
+    pooling: max
+    epochs: 6
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    scale_range: 0.15
+    shift_frac: 0.08
+    affine_prob: 0.5
+    contrast: 0.2
+    brightness: 0.1
+    intensity_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true
