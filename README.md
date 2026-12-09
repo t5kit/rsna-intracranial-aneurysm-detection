@@ -123,6 +123,7 @@ Kaggle への提出（コンペ終了後の Late Submission、どれも左右反
 | exp009 | 5 fold の平均 | 0.732 | 0.768 |
 | exp016 | 5 fold の平均 | 0.766 | 0.793 |
 | exp016 ＋ exp017 | 5 fold × 2 の平均 | **0.773** | **0.801** |
+| exp016 ＋ exp017 ＋ exp009 | 重み 0.4 / 0.4 / 0.2（変わらず） | 0.773 | 0.801 |
 
 方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
 
