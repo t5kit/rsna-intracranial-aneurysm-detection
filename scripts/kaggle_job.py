@@ -87,6 +87,8 @@ EXP015 = "configs/exp/exp015_cnn25d_z96_headcrop.yaml"
 EXP016 = "configs/exp/exp016_cnn25d_z96_headcrop_gru2stage.yaml"
 EXP017 = "configs/exp/exp017_cnn25d_z96_headcrop_b3.yaml"
 EXP018 = "configs/exp/exp018_cnn25d_z96_headcrop_b3_gru2stage.yaml"
+EXP019 = "configs/exp/exp019_cnn25d_z96_headcrop_b3_6ep.yaml"
+EXP020 = "configs/exp/exp020_cnn25d_z96_headcrop_convnext_nano.yaml"
 
 
 ENS016_017_INPUTS = [
@@ -412,6 +414,22 @@ JOBS: dict[str, Job] = {
         gpu=True,
         timeout_sec=int(4 * 3600),  # exp016 は約 70分
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry", "train-exp017"],
+        with_folds=True,
+    ),
+    "train-exp019": Job(
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP019)],
+        description="exp019 の学習（exp017 を 6 エポックに、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(6 * 3600),  # exp017 の fold 0 は 268分。その約 3/4 の見込み
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
+        with_folds=True,
+    ),
+    "train-exp020": Job(
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP020)],
+        description="exp020 の学習（exp017 の画像のモデルを ConvNeXt-nano に、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(8 * 3600),  # B3（268分）と同じくらいの見込み。余裕をみる
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
     # exp015 の残りの fold（fold 0 は train-exp015）。1つの Notebook は 12時間までなので 2 つに分ける。
