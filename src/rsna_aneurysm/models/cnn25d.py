@@ -286,6 +286,29 @@ class Net25D(nn.Module):
         return logits
 
 
+def zoom_volumes(vols: np.ndarray, s: float) -> np.ndarray:
+    """(B, Z, H, W) の uint8 を面内で s 倍にする（大きさは同じまま。拡大・縮小の TTA 用）。
+
+    s > 1：真ん中を 1/s の大きさで切り出して広げる。s < 1：縮めて周りを 0 で埋める。s == 1 はそのまま。
+    """
+    if s == 1.0:
+        return vols
+    b, z, h, w = vols.shape
+    x = torch.from_numpy(np.ascontiguousarray(vols)).float()
+    if s > 1:
+        ch, cw = round(h / s), round(w / s)
+        y0, x0 = (h - ch) // 2, (w - cw) // 2
+        x = x[..., y0 : y0 + ch, x0 : x0 + cw]
+        x = F.interpolate(x, size=(h, w), mode="bilinear", align_corners=False)
+    else:
+        nh, nw = round(h * s), round(w * s)
+        small = F.interpolate(x, size=(nh, nw), mode="bilinear", align_corners=False)
+        x = torch.zeros(b, z, h, w)
+        y0, x0 = (h - nh) // 2, (w - nw) // 2
+        x[..., y0 : y0 + nh, x0 : x0 + nw] = small
+    return x.round().clamp(0, 255).to(torch.uint8).numpy()
+
+
 def cpu_state(net: nn.Module) -> dict[str, torch.Tensor]:
     """重み（BatchNorm の平均・分散も）の CPU 上のコピー。"""
     return {k: v.detach().to("cpu", copy=True) for k, v in net.state_dict().items()}

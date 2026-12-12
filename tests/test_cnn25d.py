@@ -573,3 +573,19 @@ def test_predict_batch_retries_in_fp32_when_nan(tmp_path):
     assert model.n_fp32_retries == 1 and model.net.calls == 2
     model._predict_batch(torch.rand(2, 4, 8, 8))  # 正常なら計算し直さない
     assert model.n_fp32_retries == 1 and model.net.calls == 3
+
+
+def test_zoom_volumes():
+    """拡大・縮小の TTA：大きさと型はそのまま。1.0 は同じ、縮小は周りが 0、拡大は真ん中を広げる。"""
+    from rsna_aneurysm.models.cnn25d import zoom_volumes
+
+    rng = np.random.default_rng(0)
+    vols = rng.integers(1, 256, (2, 3, 40, 40), dtype=np.uint8)
+    assert zoom_volumes(vols, 1.0) is vols
+    small = zoom_volumes(vols, 0.5)
+    assert small.shape == vols.shape and small.dtype == np.uint8
+    assert (small[..., :10, :] == 0).all() and (small[..., 10:30, 10:30] > 0).all()
+    flat = np.full((1, 1, 40, 40), 7, np.uint8)
+    flat[..., 10:30, 10:30] = 200
+    big = zoom_volumes(flat, 2.0)
+    assert big.shape == flat.shape and (big[..., 2:38, 2:38] == 200).all()

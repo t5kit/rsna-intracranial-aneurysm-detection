@@ -19,35 +19,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import torch
-import torch.nn.functional as F
 
 from rsna_aneurysm.config import load_config
 from rsna_aneurysm.dataio.tables import load_train_with_folds
 from rsna_aneurysm.evaluation import score
 from rsna_aneurysm.geometry import series_geometry_path
 from rsna_aneurysm.models.cnn25d import CNN25D
+from rsna_aneurysm.models.cnn25d import zoom_volumes as zoom
 from rsna_aneurysm.preprocess import volume_dir
-
-
-def zoom(vols: np.ndarray, s: float) -> np.ndarray:
-    """(B, Z, H, W) の uint8 を面内で s 倍にする（大きさは同じまま）。"""
-    if s == 1.0:
-        return vols
-    b, z, h, w = vols.shape
-    x = torch.from_numpy(vols).float()
-    if s > 1:
-        ch, cw = round(h / s), round(w / s)
-        y0, x0 = (h - ch) // 2, (w - cw) // 2
-        x = x[..., y0 : y0 + ch, x0 : x0 + cw]
-        x = F.interpolate(x, size=(h, w), mode="bilinear", align_corners=False)
-    else:
-        nh, nw = round(h * s), round(w * s)
-        small = F.interpolate(x, size=(nh, nw), mode="bilinear", align_corners=False)
-        x = torch.zeros(b, z, h, w)
-        y0, x0 = (h - nh) // 2, (w - nw) // 2
-        x[..., y0 : y0 + nh, x0 : x0 + nw] = small
-    return x.round().clamp(0, 255).to(torch.uint8).numpy()
 
 
 def main() -> None:

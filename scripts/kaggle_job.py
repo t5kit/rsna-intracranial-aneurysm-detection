@@ -67,6 +67,10 @@ class Job:
     # 時間切れの原因を調べる提出用：推論をせず陽性率だけを返す。"rmtree" は毎回 /kaggle/shared を消す（今と同じ）、
     # "keep" は消さない
     submit_diag: str = ""
+    # 拡大・縮小の TTA の倍率（どの実験にも使う）。None なら設定ファイルの predict.tta_scales（無ければ 1.0 だけ）
+    submit_tta_scales: list[float] | None = None
+    # 提出用ノートブックを送ったときに、手元の確認で推論する train のシリーズ数（GPU なら時間の見積もりにも使う）
+    submit_n_local: int = 5
 
 
 KAGGLE_PATHS = ["--paths", "configs/paths/kaggle.yaml"]
@@ -874,6 +878,30 @@ JOBS: dict[str, Job] = {
         submit_exp=EXP016,
         submit_extra_exps=[EXP017],
     ),
+    # 拡大・縮小の TTA（倍率 1.0 / 0.9 / 1.1 の平均、どれも左右反転つき）。fold 0 の OOF で 0.8135 → 0.8198（2026-12-13）
+    "submit-ens016-017-zoom-check": Job(
+        commands=[],
+        description="提出用ノートブックの確認（exp016 ＋ exp017・左右反転 ＋ 拡大・縮小の TTA、インターネットなし、CPU、評価用 API で数シリーズ）",
+        internet=False,
+        timeout_sec=3 * 3600,
+        input_jobs=ENS016_017_INPUTS,
+        submit_exp=EXP016,
+        submit_extra_exps=[EXP017],
+        submit_tta_scales=[1.0, 0.9, 1.1],
+    ),
+    "submit-ens016-017-zoom": Job(
+        commands=[],
+        description="提出用ノートブック（exp016 ＋ exp017 の 5 fold ずつ・左右反転 ＋ 拡大・縮小 0.9 / 1.1 の TTA、"
+        "インターネットなし、GPU T4）。送ると train の 30 シリーズで時間を測る。提出は人間の許可を取ってから",
+        gpu=True,
+        internet=False,
+        timeout_sec=3600,
+        input_jobs=ENS016_017_INPUTS,
+        submit_exp=EXP016,
+        submit_extra_exps=[EXP017],
+        submit_tta_scales=[1.0, 0.9, 1.1],
+        submit_n_local=30,
+    ),
     "submit-ens016-017-009": Job(
         commands=[],
         description="提出用ノートブック（exp016・exp017・exp009 の 5 fold ずつ、重み 0.4 / 0.4 / 0.2・左右反転の TTA、"
@@ -1022,11 +1050,12 @@ SUBMIT_TEMPLATE = '''\
 インターネットなしで動く（torch・timm・pydicom は Kaggle に入っているものを使う）。
 重みは入力（学習ジョブの出力）の fold*.pt。評価用 API（kaggle_evaluation）にシリーズを1つずつ渡されて推論する。
 """
-import base64, glob, io, os, sys, tarfile
+import base64, glob, io, os, sys, tarfile, time
 
 PAYLOAD = "{payload}"
 EXP = "{exp}"
 ENTRIES = {entries}  # 混ぜる実験：設定ファイル・重みのフォルダ名（実験名）・実験の重み
+TTA_SCALES = {tta_scales}  # 拡大・縮小の TTA の倍率（None なら設定ファイルのまま）
 N_LOCAL = {n_local}
 WORK = "/tmp/repo"
 
@@ -1057,6 +1086,7 @@ cfg = load_config(EXP, paths="configs/paths/kaggle.yaml")
 
 def make_predictor():
     # 学習ジョブの出力 outputs/<実験名>/fold*.pt を探す（コンペのデータの下は大きいので入らない）
+    t0 = time.monotonic()
     ckpts = {{e["name"]: [] for e in ENTRIES}}
     for root, dirs, files in os.walk("/kaggle/input"):
         dirs[:] = sorted(d for d in dirs if os.path.join(root, d) != comp_dir)
@@ -1067,7 +1097,9 @@ def make_predictor():
         (load_config(e["exp"], paths="configs/paths/kaggle.yaml"), ckpts[e["name"]], e["weight"])
         for e in ENTRIES
     ]
-    return build_ensemble(entries)
+    predictor = build_ensemble(entries, tta_scales=TTA_SCALES)
+    print(f"重みの読み込み: {{time.monotonic() - t0:.1f}}秒、拡大・縮小の TTA: {{TTA_SCALES}}", flush=True)
+    return predictor
 
 
 # 時間の上限：1シリーズ 60秒、全体 7.5時間（超えたら陽性率を返し、実行時間の制限を必ず守る）
@@ -1092,7 +1124,9 @@ else:
     test_csv = "/tmp/local_test.csv"
     train[["SeriesInstanceUID"]].head(N_LOCAL).to_csv(test_csv, index=False)
     os.chdir("/kaggle/working")
+    t_local = time.monotonic()
     server.run_local_gateway((test_csv, os.path.join(comp_dir, "series")))
+    print(f"手元の確認: {{N_LOCAL}} シリーズで {{time.monotonic() - t_local:.1f}}秒（重みの読み込みを含む）", flush=True)
     sub = pd.read_parquet("/kaggle/working/submission.parquet")
     print("submission.parquet:", sub.shape, list(sub.columns))
     assert list(sub.columns) == ["SeriesInstanceUID", *COLUMNS], "提出の列の順番が公式と違います"
@@ -1185,8 +1219,9 @@ def build(job_name: str) -> Path:
             payload=payload,
             exp=job.submit_exp,
             entries=json.dumps(submit_entries(job), ensure_ascii=False),
-            n_local=5,
+            n_local=job.submit_n_local,
             diag=job.submit_diag,
+            tta_scales=repr(job.submit_tta_scales),
         )
     else:
         runner = RUNNER_TEMPLATE.format(

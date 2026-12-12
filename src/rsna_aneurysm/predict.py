@@ -20,7 +20,7 @@ from __future__ import annotations
 import shutil
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from glob import glob
 from pathlib import Path
 
@@ -73,6 +73,18 @@ def load_models(cfg: Config, paths: list[Path], *, device: str = "auto") -> list
     return [cls.load(p, device=device) for p in paths]
 
 
+def predict_tta_scales(cfg: Config) -> tuple[float, ...]:
+    """設定ファイルの predict.tta_scales（拡大・縮小の TTA の倍率）。書いていなければ (1.0,)。"""
+    scales = (cfg.get("predict") or {}).get("tta_scales") or [1.0]
+    return tuple(float(s) for s in scales)
+
+
+def _zoom(vols: np.ndarray, s: float) -> np.ndarray:
+    from rsna_aneurysm.models.cnn25d import zoom_volumes  # torch が要るので使うときに読む
+
+    return zoom_volumes(vols, s)
+
+
 class Predictor:
     """複数のモデル（fold ごと）の平均で予測する。
 
@@ -91,6 +103,7 @@ class Predictor:
         crop_mode: str = "image",
         clean: bool = False,
         model_weights: list[float] | None = None,
+        tta_scales: Sequence[float] | None = None,
     ):
         if not models:
             raise ValueError("モデルが1つもありません")
@@ -112,6 +125,10 @@ class Predictor:
         self.clean = clean  # volume.clean_slices（向きが違う・重なったスライスを除く）
         # 左右反転の TTA（反転しても予測し、ラベルの左右を入れ替えて平均。左右の軸が不明なシリーズはしない）
         self.tta_flip = tta_flip
+        # 拡大・縮小の TTA：倍率ごとに面内を拡大・縮小して予測し、平均する（1.0 はそのまま）。None なら 1.0 だけ
+        self.tta_scales = tuple(float(s) for s in (tta_scales or (1.0,)))
+        if not self.tta_scales or min(self.tta_scales) <= 0:
+            raise ValueError(f"tta_scales は正の倍率の並びにしてください: {tta_scales}")
         # DICOM を並行に読むスレッド数（ディスクの応答待ちを重ねる。結果は 1 と同じ）
         self.n_workers = n_workers
         # 読み込みに失敗したシリーズに返す値
@@ -147,15 +164,20 @@ class Predictor:
             crop_mode=volume_crop_mode(cfg),
             clean=volume_clean(cfg),
             tta_flip=bool((cfg.get("predict") or {}).get("tta_flip", False)),
+            tta_scales=predict_tta_scales(cfg),
         )
 
     def predict_volume(self, vol: np.ndarray, lr_axis: str = "") -> np.ndarray:
         """前処理済みの uint8 ボリューム (Z, H, W) 1つの確率 (L,)。lr_axis は左右反転の TTA で使う。"""
-        if self.tta_flip:
-            preds = [m.predict_volumes(vol[None], lr_axes=[lr_axis])[0] for m in self.models]
-        else:
-            preds = [m.predict_volumes(vol[None])[0] for m in self.models]
-        return np.average(preds, axis=0, weights=self.model_weights)
+        by_scale = []
+        for s in self.tta_scales:
+            v = vol[None] if s == 1.0 else _zoom(vol[None], s)
+            if self.tta_flip:
+                preds = [m.predict_volumes(v, lr_axes=[lr_axis])[0] for m in self.models]
+            else:
+                preds = [m.predict_volumes(v)[0] for m in self.models]
+            by_scale.append(np.average(preds, axis=0, weights=self.model_weights))
+        return np.mean(by_scale, axis=0)
 
     def predict_series_status(self, series_dir: Path) -> tuple[np.ndarray, str]:
         """(確率, エラー内容)。読めなかったら学習データの陽性率を返し、エラー内容を添える。"""
@@ -217,8 +239,11 @@ def build_ensemble(
     *,
     device: str = "auto",
     n_workers: int = 8,
+    tta_scales: Sequence[float] | None = None,
 ) -> Predictor | EnsemblePredictor:
     """(設定, 重みのファイル, 実験の重み) の並びから、重みつきで平均する推論器を作る。
+
+    tta_scales を渡すと、どの実験も設定ファイルの predict.tta_scales の代わりにこの倍率で拡大・縮小の TTA をする。
 
     実験の重みは、その実験の fold のモデルに等しく分ける（5 fold で重み 0.4 なら、1つ 0.08）。
     前処理の設定（と左右反転の TTA）が同じ実験は1つの Predictor にまとめる。全部同じなら Predictor を返す。
@@ -240,6 +265,7 @@ def build_ensemble(
             crop_mode=volume_crop_mode(cfg),
             clean=volume_clean(cfg),
             tta_flip=bool((cfg.get("predict") or {}).get("tta_flip", False)),
+            tta_scales=tuple(tta_scales) if tta_scales is not None else predict_tta_scales(cfg),
         )
         key = tuple(settings.values())
         g = groups.setdefault(key, {"settings": settings, "models": [], "weights": []})

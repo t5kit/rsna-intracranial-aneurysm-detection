@@ -296,6 +296,31 @@ def test_predictor_model_weights(tmp_path, labels):
         Predictor([a, b], n_slices=4, image_size=8, model_weights=[1])
 
 
+def test_predictor_tta_scales(tmp_path, labels, monkeypatch):
+    """倍率ごとに拡大・縮小したボリュームで予測し、平均する。1.0 だけなら今までと同じ。"""
+    import rsna_aneurysm.predict as pr
+
+    calls = []
+
+    def fake_zoom(vols, s):  # 倍率を記録し、明るさを倍率に比例させた偽の拡大・縮小
+        calls.append(s)
+        return np.clip(vols.astype(np.float64) * s, 0, 255).astype(np.uint8)
+
+    monkeypatch.setattr(pr, "_zoom", fake_zoom)
+    write_series(tmp_path / "s", n=6, shape=(16, 20))
+    m = FakeModel(labels)
+    base = Predictor([m], n_slices=4, image_size=8).predict_series(tmp_path / "s")
+    assert calls == []
+    same = Predictor([m], n_slices=4, image_size=8, tta_scales=[1.0])
+    np.testing.assert_allclose(same.predict_series(tmp_path / "s"), base)
+    tta = Predictor([m], n_slices=4, image_size=8, tta_scales=[1.0, 0.5])
+    got = tta.predict_series(tmp_path / "s")
+    assert calls == [0.5]
+    assert np.all(got < base) and np.all(got > base * 0.5)
+    with pytest.raises(ValueError, match="tta_scales"):
+        Predictor([m], n_slices=4, image_size=8, tta_scales=[0.0])
+
+
 def test_ensemble_predictor_weights_and_settings(tmp_path, labels):
     """前処理の違う Predictor を、中のモデルの重みの合計で平均する。"""
     write_series(tmp_path / "s", n=6, shape=(16, 20))
@@ -341,6 +366,10 @@ def test_build_ensemble_groups_by_volume_settings(tmp_path, labels, monkeypatch)
     same = build_ensemble([(*a, 1.0), (*b, 1.0)])
     assert isinstance(same, Predictor) and len(same.models) == 4
     assert same.model_weights == [0.5] * 4
+
+    assert same.tta_scales == (1.0,)
+    zoomed = build_ensemble([(*a, 1.0), (*b, 1.0)], tta_scales=[1.0, 0.9, 1.1])
+    assert isinstance(zoomed, Predictor) and zoomed.tta_scales == (1.0, 0.9, 1.1)
 
     ens = build_ensemble([(*a, 0.4), (*b, 0.4), (*c, 0.2)])
     assert isinstance(ens, EnsemblePredictor)
