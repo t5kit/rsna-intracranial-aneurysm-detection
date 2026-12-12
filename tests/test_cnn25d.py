@@ -24,7 +24,7 @@ def test_to_25d_uses_neighbors_and_pads_edges():
     assert out[0, :, :, 0, 0].tolist() == [[0, 0, 1], [0, 1, 2], [1, 2, 2]]
 
 
-@pytest.mark.parametrize("pooling", ["max", "mean", "attention", "gru"])
+@pytest.mark.parametrize("pooling", ["max", "mean", "attention", "gru", "transformer"])
 def test_forward_shape(pooling):
     net = Net25D("resnet18", 14, pretrained=False, pooling=pooling)
     assert net(torch.rand(2, 4, 32, 32)).shape == (2, 14)
@@ -46,12 +46,29 @@ def test_gru_pooling_slice_logits():
     assert not torch.allclose(a[:, -1], b[:, -1])
 
 
+def test_transformer_pooling_slice_logits():
+    """transformer のとき、スライスごとの補助ヘッドも Transformer の出力から出て、離れたスライスも互いに影響する。"""
+    net = Net25D("resnet18", 14, pretrained=False, pooling="transformer", aux=True).eval()
+    x = torch.rand(2, 5, 32, 32)
+    logits, per_slice = net(x, with_slices=True)
+    assert logits.shape == (2, 14) and per_slice.shape == (2, 5, 14)
+    x2 = x.clone()
+    x2[:, 0] = 0
+    with torch.no_grad():
+        _, a = net(x, with_slices=True)
+        _, b = net(x2, with_slices=True)
+    assert not torch.allclose(a[:, -1], b[:, -1])
+    # スライスの順番を入れ替えると結果が変わる（位置の埋め込みが効いている）
+    with torch.no_grad():
+        assert not torch.allclose(net(x), net(x.flip(1)))
+
+
 def test_unknown_pooling_raises():
     with pytest.raises(ValueError):
         Net25D("resnet18", 14, pretrained=False, pooling="median")
 
 
-@pytest.mark.parametrize("pooling", ["max", "gru"])
+@pytest.mark.parametrize("pooling", ["max", "gru", "transformer"])
 def test_split_preprocessed_train_end_to_end(synthetic_data, labels, pooling):
     """偽の npz ボリューム → split → fold 0 だけ学習 → OOF とスコアと重みが出る（gru も保存・読み込みできる）。"""
     df = pd.read_csv(synthetic_data / "raw" / "train.csv")

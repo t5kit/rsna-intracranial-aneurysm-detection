@@ -1,0 +1,53 @@
+# exp015 からの変更は1つ：スライスの枚数を 96 → 128 にする（切り出し・画像のサイズ・モデルは同じ）。
+#   根拠：exp010 で 64 → 96 枚にして fold 0 が +0.009（0.7616 → 0.7707）。同じ向きにもう一歩
+#   前処理は volumes_z128_s256_head_c18-72-17-83。全部で約 22GB の見込みで、1つのジョブの出力の上限（20GB）を
+#   超えるので、preprocess-z128-head-0 / -1 の 2 つに分けて作る（--shard 0/2・1/2。学習のときにまとめる）
+#   GPU の時間とメモリは約 4/3 倍（exp015 は 168分 → 約 225分の見込み）
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp021_cnn25d_z128_headcrop.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp021_cnn25d_z128_headcrop
+  description: exp015 のスライスを 96 → 128 枚にする
+
+volume:
+  n_slices: 128
+  image_size: 256
+  crop_mode: head
+  crop: [0.18, 0.72, 0.17, 0.83]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: max
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    scale_range: 0.15
+    shift_frac: 0.08
+    affine_prob: 0.5
+    contrast: 0.2
+    brightness: 0.1
+    intensity_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true

@@ -83,10 +83,16 @@ def cmd_split(args: argparse.Namespace) -> int:
 
 
 def cmd_preprocess(args: argparse.Namespace) -> int:
-    from rsna_aneurysm.preprocess import run_preprocess
+    from rsna_aneurysm.preprocess import parse_shard, run_preprocess
 
     cfg = load_config(args.exp, paths=args.paths)
-    n_err = run_preprocess(cfg, limit=args.limit, n_jobs=args.n_jobs, overwrite=args.overwrite)
+    n_err = run_preprocess(
+        cfg,
+        limit=args.limit,
+        n_jobs=args.n_jobs,
+        overwrite=args.overwrite,
+        shard=parse_shard(args.shard),
+    )
     return 0 if n_err == 0 or not args.strict else 1
 
 
@@ -218,6 +224,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=None, help="先頭の N シリーズだけ（お試し用）")
     p.add_argument("--n-jobs", type=int, default=1, help="並列に処理するプロセス数")
     p.add_argument("--overwrite", action="store_true", help="既存の npz も作り直す")
+    p.add_argument(
+        "--shard", default=None, help="K/N：シリーズを N 個に分けた K 番目（0 から）だけを処理する"
+    )
     p.add_argument("--strict", action="store_true", help="1件でも失敗したら終了コード 1")
     p.set_defaults(func=cmd_preprocess)
 

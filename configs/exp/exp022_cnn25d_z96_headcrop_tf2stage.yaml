@@ -1,0 +1,53 @@
+# exp016 からの変更は1つ：2段目のスライス方向のモデルを、双方向 GRU → Transformer（2層・4ヘッド・256次元、位置の埋め込みあり）にする。
+#   根拠：8位は ConvNeXt のスライスごとの特徴を Transformer でまとめた。6位は max → 系列モデルで CV 0.87 → 0.88
+#   1段目は exp016 と同じく exp015 の encoder（fold0.pt）を読み込んで固定する。Transformer は単精度で計算する
+#
+# 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
+#   rsna-aneurysm train --exp configs/exp/exp022_cnn25d_z96_headcrop_tf2stage.yaml --paths configs/paths/kaggle.yaml
+experiment:
+  name: exp022_cnn25d_z96_headcrop_tf2stage
+  description: exp016 の 2段目の GRU を Transformer にする
+
+volume:
+  n_slices: 96
+  image_size: 256
+  crop_mode: head
+  crop: [0.18, 0.72, 0.17, 0.83]
+
+train:
+  folds: [0]
+
+model:
+  type: cnn25d
+  params:
+    backbone: efficientnet_b2
+    pretrained: true
+    pooling: transformer
+    init_encoder_from: "/kaggle/working/stage1/fold{fold}.pt"  # {fold} は学習する fold の番号に置き換わる
+    freeze_encoder: true
+    epochs: 8
+    batch_size: 4
+    lr: 3.0e-4
+    weight_decay: 1.0e-2
+    num_workers: 2
+    amp: true
+    seed: 42
+    aux_slice_weight: 1.0
+    aux_radius: 1
+    aux_sigma: 1.5
+    aux_pos_weight: 50
+    flip_prob: 0.5
+    rotate_deg: 25
+    rotate_prob: 0.5
+    scale_range: 0.15
+    shift_frac: 0.08
+    affine_prob: 0.5
+    contrast: 0.2
+    brightness: 0.1
+    intensity_prob: 0.5
+    stop_free_gb: 3
+    grad_checkpointing: true
+
+# 推論のときだけの設定（学習には影響しない）
+predict:
+  tta_flip: true

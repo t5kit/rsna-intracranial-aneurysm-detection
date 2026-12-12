@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import multiprocessing
+import re
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -132,10 +133,29 @@ def preprocess_one(args: tuple) -> dict:
     return row
 
 
+def parse_shard(text: str | None) -> tuple[int, int] | None:
+    """「K/N」→ (K, N)。N 個に分けたうちの K 番目（0 から）。"""
+    if not text:
+        return None
+    m = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if not m or int(m.group(2)) < 1 or int(m.group(1)) >= int(m.group(2)):
+        raise ValueError(f"--shard は K/N（0 <= K < N）の形で指定してください: {text}")
+    return int(m.group(1)), int(m.group(2))
+
+
 def run_preprocess(
-    cfg: Config, *, limit: int | None = None, n_jobs: int = 1, overwrite: bool = False
+    cfg: Config,
+    *,
+    limit: int | None = None,
+    n_jobs: int = 1,
+    overwrite: bool = False,
+    shard: tuple[int, int] | None = None,
 ) -> int:
-    """前処理を実行し、失敗したシリーズの件数を返す。"""
+    """前処理を実行し、失敗したシリーズの件数を返す。
+
+    shard=(K, N) なら、シリーズを N 個に分けた K 番目だけを処理する（1つのジョブの出力の上限 20GB を超えるとき、
+    複数のジョブに分けるため。どれも同じ名前のフォルダに書き、使うときにまとめる）。
+    """
     n_slices, image_size = volume_params(cfg)
     crop = volume_crop(cfg)
     crop_mode = volume_crop_mode(cfg)
@@ -147,6 +167,9 @@ def run_preprocess(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     uids = load_train(cfg)[cfg.id_column].tolist()
+    if shard is not None:
+        k, n = shard
+        uids = uids[k::n]
     if limit is not None:
         uids = uids[:limit]
     tasks = []

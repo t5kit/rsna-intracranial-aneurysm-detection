@@ -191,8 +191,23 @@ def slice_target(
     return out
 
 
-POOLINGS = ("max", "mean", "attention", "gru")
+POOLINGS = ("max", "mean", "attention", "gru", "transformer")
 GRU_HIDDEN = 256
+TF_DIM = 256  # transformer のときの特徴の次元
+TF_LAYERS = 2
+TF_HEADS = 4
+
+
+def sinusoidal_positions(z: int, dim: int, device=None) -> torch.Tensor:
+    """スライスの番号の位置の埋め込み (Z, dim)。スライスの枚数が変わっても使える。"""
+    pos = torch.arange(z, device=device, dtype=torch.float32).unsqueeze(1)
+    freq = torch.exp(
+        torch.arange(0, dim, 2, device=device, dtype=torch.float32) * (-np.log(10000.0) / dim)
+    )
+    out = torch.zeros(z, dim, device=device)
+    out[:, 0::2] = torch.sin(pos * freq)
+    out[:, 1::2] = torch.cos(pos * freq)
+    return out
 
 
 class Net25D(nn.Module):
@@ -217,6 +232,19 @@ class Net25D(nn.Module):
             # スライスごとの補助ヘッドも GRU の出力（前後のスライスを見た特徴）から出す
             self.seq = nn.GRU(n_feat, GRU_HIDDEN, batch_first=True, bidirectional=True)
             n_feat = 2 * GRU_HIDDEN
+        if pooling == "transformer":
+            # スライス方向の Transformer（8位の解法の形）。全部のスライスどうしを見比べる。その出力を最大値でまとめる
+            self.proj = nn.Sequential(nn.Linear(n_feat, TF_DIM), nn.LayerNorm(TF_DIM))
+            layer = nn.TransformerEncoderLayer(
+                TF_DIM,
+                TF_HEADS,
+                dim_feedforward=2 * TF_DIM,
+                dropout=0.1,
+                batch_first=True,
+                norm_first=True,
+            )
+            self.seq = nn.TransformerEncoder(layer, TF_LAYERS, enable_nested_tensor=False)
+            n_feat = TF_DIM
         self.head = nn.Linear(n_feat, n_labels)
         # スライスごとの補助ヘッド（aux のときだけ作る。無いときの重みの形は exp001 と同じ）
         self.slice_head = nn.Linear(n_feat, n_labels) if aux else None
@@ -235,6 +263,13 @@ class Net25D(nn.Module):
         if self.pooling == "gru":
             self.seq.flatten_parameters()  # DataParallel で重みが連続でなくなるのを直す（結果は同じ）
             feats, _ = self.seq(feats.float())
+            pooled = feats.amax(dim=1)
+        elif self.pooling == "transformer":
+            # 半精度だと注意の計算があふれることがあるので、単精度で計算する
+            with torch.autocast(device_type=feats.device.type, enabled=False):
+                h = self.proj(feats.float())
+                h = h + sinusoidal_positions(z, h.shape[-1], h.device)
+                feats = self.seq(h)
             pooled = feats.amax(dim=1)
         elif self.pooling == "max":
             pooled = feats.amax(dim=1)

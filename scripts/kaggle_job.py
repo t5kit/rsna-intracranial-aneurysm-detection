@@ -89,6 +89,8 @@ EXP017 = "configs/exp/exp017_cnn25d_z96_headcrop_b3.yaml"
 EXP018 = "configs/exp/exp018_cnn25d_z96_headcrop_b3_gru2stage.yaml"
 EXP019 = "configs/exp/exp019_cnn25d_z96_headcrop_b3_6ep.yaml"
 EXP020 = "configs/exp/exp020_cnn25d_z96_headcrop_convnext_nano.yaml"
+EXP021 = "configs/exp/exp021_cnn25d_z128_headcrop.yaml"
+EXP022 = "configs/exp/exp022_cnn25d_z96_headcrop_tf2stage.yaml"
 
 
 ENS016_017_INPUTS = [
@@ -432,6 +434,62 @@ JOBS: dict[str, Job] = {
         input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry"],
         with_folds=True,
     ),
+    # 128 スライスの前処理。全部で約 22GB の見込みで、1つのジョブの出力の上限（20GB）を超えるので 2 つに分ける
+    **{
+        f"preprocess-z128-head-{k}": Job(
+            commands=[
+                [
+                    "python",
+                    "-m",
+                    "rsna_aneurysm.cli",
+                    "preprocess",
+                    "--exp",
+                    EXP021,
+                    *KAGGLE_PATHS,
+                    "--n-jobs",
+                    "4",
+                    "--shard",
+                    f"{k}/2",
+                ]
+            ],
+            description=f"前処理（128スライス・頭の切り出し・256px の半分 {k}/2。exp021 用、CPU）",
+            timeout_sec=12 * 3600,
+        )
+        for k in (0, 1)
+    },
+    "train-exp021": Job(
+        commands=[["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"], *_train(EXP021)],
+        description="exp021 の学習（exp015 のスライスを 96 → 128 枚に、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(7 * 3600),  # exp015 は 168分。枚数 4/3 倍で約 225分の見込み
+        input_jobs=[
+            "preprocess-z128-head-0",
+            "preprocess-z128-head-1",
+            "localize-slices",
+            "series-geometry",
+        ],
+        with_folds=True,
+    ),
+    "train-exp022": Job(
+        commands=[
+            ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
+            # 1段目（exp015）の重みを探して決まった場所にリンクする（exp016 と同じ）
+            [
+                "bash",
+                "-c",
+                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp015_cnn25d_z96_headcrop/fold0.pt' -print | head -1);"
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+            ],
+            *_train(EXP022),
+        ],
+        description="exp022 の学習（exp016 の GRU を Transformer に、fold 0、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(4 * 3600),  # exp016 は 74分
+        input_jobs=["preprocess-z96-head", "localize-slices", "series-geometry", "train-exp015"],
+        with_folds=True,
+    ),
     # exp015 の残りの fold（fold 0 は train-exp015）。1つの Notebook は 12時間までなので 2 つに分ける。
     # 学習のメモリはエポックごとに増えるので、fold ごとに別のプロセスで学習する（同じプロセスで 2 fold 回すと足りなくなる）
     "train-exp015-f12": Job(
@@ -529,6 +587,41 @@ JOBS: dict[str, Job] = {
         description="左右反転の TTA が効くか、fold 0 の検証データで確かめる（exp009 の重み、CPU）",
         timeout_sec=6 * 3600,
         input_jobs=["train-exp009", "preprocess-crop", "series-geometry"],
+        with_folds=True,
+    ),
+    # 拡大・縮小の TTA（倍率 0.9 / 1.1。どれも左右反転との平均）が効くかを fold 0 で確かめる。
+    # CPU だと 1 シリーズ × 1 回の予測が約 20秒で、2 モデル × 6 回 × 870 件は 12時間に収まらないので GPU で回す
+    "eval-tta-zoom": Job(
+        commands=[
+            [
+                "bash",
+                "-c",
+                "python scripts/eval_tta_zoom.py "
+                + EXP016
+                + " "
+                + KAGGLE_PATHS[1]
+                + " $(find /kaggle/input -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp016_cnn25d_z96_headcrop_gru2stage/fold0.pt' -print | head -1)"
+                " /kaggle/working/outputs/tta_zoom_exp016_fold0.csv 0 1.0,0.9,1.1",
+            ],
+            [
+                "bash",
+                "-c",
+                "python scripts/eval_tta_zoom.py "
+                + EXP017
+                + " "
+                + KAGGLE_PATHS[1]
+                + " $(find /kaggle/input -path '*/"
+                + COMPETITION
+                + "' -prune -o -path '*exp017_cnn25d_z96_headcrop_b3/fold0.pt' -print | head -1)"
+                " /kaggle/working/outputs/tta_zoom_exp017_fold0.csv 0 1.0,0.9,1.1",
+            ],
+        ],
+        description="拡大・縮小の TTA を fold 0 で確かめる（exp016・exp017 の fold0 の重み、GPU T4×2）",
+        gpu=True,
+        timeout_sec=int(3 * 3600),
+        input_jobs=["train-exp016", "train-exp017", "preprocess-z96-head", "series-geometry"],
         with_folds=True,
     ),
     "eval-clean-exp016": Job(
@@ -859,11 +952,25 @@ if FOLDS_CSV or VOLUME_INPUT:
         hits = set()
         for depth in range(1, 5):
             hits.update(h for h in glob.glob("/kaggle/input/" + "*/" * depth + "volumes_z*_s*") if os.path.isdir(h))
+        groups = {{}}
         for h in sorted(hits):
-            dst = os.path.join(proc_root, os.path.basename(h))
-            if not os.path.exists(dst):
-                os.symlink(h, dst)
+            groups.setdefault(os.path.basename(h), []).append(h)
             log(f"入力のボリューム: {{h}}（{{len(glob.glob(os.path.join(h, '*.npz')))}} 件）")
+        for name, hs in groups.items():
+            dst = os.path.join(proc_root, name)
+            if len(hs) == 1:
+                os.symlink(hs[0], dst)
+                continue
+            # 同じ名前のフォルダが複数（前処理を分けたジョブ）→ npz を 1 つずつリンクしてまとめる
+            os.makedirs(dst, exist_ok=True)
+            n = 0
+            for h in hs:
+                for f in glob.glob(os.path.join(h, "*.npz")):
+                    link = os.path.join(dst, os.path.basename(f))
+                    if not os.path.exists(link):
+                        os.symlink(f, link)
+                        n += 1
+            log(f"まとめたボリューム: {{dst}}（{{len(hs)}} フォルダ、{{n}} 件）")
         if not hits:
             log("警告: 入力に前処理済みボリュームが見つかりません")
         for name in ("localizer_slices.csv", "series_geometry.csv"):
