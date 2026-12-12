@@ -42,6 +42,7 @@ PAYLOAD_PATHS = [
     "scripts/profile_predict.py",
     "scripts/eval_tta.py",
     "scripts/eval_clean.py",
+    "scripts/eval_tta_zoom.py",
 ]
 COMPETITION = "rsna-intracranial-aneurysm-detection"
 SMALL_FILES = r".*\.(log|txt|json|jsonl|csv)$"
@@ -1123,6 +1124,15 @@ def slug(job: str) -> str:
     return f"rsna-aneurysm-{job}"
 
 
+def missing_scripts(job: Job) -> list[str]:
+    """ジョブのコマンドが使う scripts/*.py のうち、ノートブックに埋め込まれないもの。"""
+    used = set()
+    for cmd in job.commands:
+        for part in cmd:
+            used.update(re.findall(r"scripts/[\w.-]+\.py", part))
+    return sorted(u for u in used if u not in PAYLOAD_PATHS)
+
+
 def build_payload() -> str:
     buf = io.BytesIO()
 
@@ -1158,6 +1168,9 @@ def submit_entries(job: Job) -> list[dict]:
 
 def build(job_name: str) -> Path:
     job = JOBS[job_name]
+    missing = missing_scripts(job)
+    if missing:
+        raise SystemExit(f"コマンドが使うスクリプトが PAYLOAD_PATHS にありません: {missing}")
     job_dir = JOBS_ROOT / job_name
     job_dir.mkdir(parents=True, exist_ok=True)
     payload = build_payload()
