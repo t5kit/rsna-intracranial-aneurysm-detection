@@ -37,6 +37,10 @@ uv sync --extra train
 uv run pytest
 ```
 
+- テストは偽のデータだけを使うので、コンペのデータや GPU がなくても動きます（ノート PC の CPU で約 5分）
+- Kaggle の公式の評価指標と比べるテストは、公式のコード（コンペの評価指標の Notebook）を
+  `data/external/official_metric.py` に保存するか、環境変数 `RSNA_OFFICIAL_METRIC` で場所を指定したときだけ動きます
+
 ## データ
 
 データはこのリポジトリに含まれません。
@@ -77,13 +81,16 @@ rsna-aneurysm preprocess --exp exp015 --n-jobs 4      # 96 枚 × 256px、頭の
 rsna-aneurysm localize-slices --exp exp015
 rsna-aneurysm series-geometry --exp exp015
 
-# 1段目：EfficientNet-B2（fold 1つ 約 2.8時間）
-rsna-aneurysm train --exp exp015 --folds 0 1 2 3 4
-# 2段目：exp015 の画像の部分を固定して GRU を学習（fold 1つ 約 1.2時間）
-rsna-aneurysm train --exp exp016 --folds 0 1 2 3 4
-# EfficientNet-B3、1段（fold 1つ 約 4時間）
-rsna-aneurysm train --exp exp017 --folds 0 1 2 3 4
+# fold ごとに別のプロセスで学習する（下の「学習のメモリについて」を参照）
+for k in 0 1 2 3 4; do
+  rsna-aneurysm train --exp exp015 --folds $k   # 1段目：EfficientNet-B2（fold 1つ 約 2.8時間）
+  rsna-aneurysm train --exp exp016 --folds $k   # 2段目：exp015 の画像の部分を固定して GRU を学習（約 1.2時間）
+  rsna-aneurysm train --exp exp017 --folds $k   # EfficientNet-B3、1段（約 4時間）
+done
 ```
+
+実行ごとに、その fold のスコアが記録されます。5 fold の CV は、OOF の予測をまとめて出します
+（`rsna-aneurysm merge-oof --exp exp016 outputs/exp016_cnn25d_z96_headcrop_gru2stage/oof_fold*.csv`）。
 
 - 学習の GPU 時間は合わせて **約 40時間**です（exp015：14時間、exp016：6時間、exp017：20時間）。
   Kaggle の無料 GPU 枠（週 30時間）では 2 週に分けるか、fold ごとに別の Notebook で回してください

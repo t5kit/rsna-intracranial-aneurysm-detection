@@ -37,6 +37,10 @@ uv sync --extra train
 uv run pytest
 ```
 
+- The tests use only synthetic data, so they run without the competition data or a GPU (about 5 minutes on a laptop CPU)
+- Tests that compare our metric with Kaggle's official metric are skipped unless you save the official metric code
+  (from the competition's metric notebook) to `data/external/official_metric.py` or point `RSNA_OFFICIAL_METRIC` to it
+
 ## Data
 
 The data is not included in this repository.
@@ -77,13 +81,16 @@ rsna-aneurysm preprocess --exp exp015 --n-jobs 4      # 96 slices × 256px, head
 rsna-aneurysm localize-slices --exp exp015
 rsna-aneurysm series-geometry --exp exp015
 
-# Stage 1: EfficientNet-B2 (~2.8 h per fold)
-rsna-aneurysm train --exp exp015 --folds 0 1 2 3 4
-# Stage 2: freeze the exp015 encoder and train the GRU (~1.2 h per fold)
-rsna-aneurysm train --exp exp016 --folds 0 1 2 3 4
-# EfficientNet-B3, single stage (~4 h per fold)
-rsna-aneurysm train --exp exp017 --folds 0 1 2 3 4
+# One process per fold (see "Training memory" below)
+for k in 0 1 2 3 4; do
+  rsna-aneurysm train --exp exp015 --folds $k   # stage 1: EfficientNet-B2 (~2.8 h per fold)
+  rsna-aneurysm train --exp exp016 --folds $k   # stage 2: freeze the exp015 encoder, train the GRU (~1.2 h per fold)
+  rsna-aneurysm train --exp exp017 --folds $k   # EfficientNet-B3, single stage (~4 h per fold)
+done
 ```
+
+Each run records its own fold score. To get the 5-fold CV, merge the out-of-fold predictions with
+`rsna-aneurysm merge-oof --exp exp016 outputs/exp016_cnn25d_z96_headcrop_gru2stage/oof_fold*.csv`.
 
 - Training takes **about 40 GPU hours** in total (exp015: 14 h, exp016: 6 h, exp017: 20 h).
   With Kaggle's free GPU quota (30 h/week), split it over two weeks or run each fold in a separate notebook
