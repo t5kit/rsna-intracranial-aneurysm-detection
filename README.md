@@ -1,3 +1,5 @@
+<p align="center"><img alt="rsna-aneurysm banner" src="docs/images/banner.svg" width="100%"></p>
+
 # rsna-aneurysm
 
 English | [日本語](README.ja.md)
@@ -12,6 +14,11 @@ The solution is an average of two 2.5D CNNs:
 - **exp017**: EfficientNet-B3, single stage
 - Both use a per-series crop around the head (96 slices × 256px) and fairly strong data augmentation
 - Inference uses horizontal-flip and zoom (0.9 / 1.0 / 1.1×) TTA
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="Inference pipeline: DICOM, preprocessing, two 2.5D CNNs, flip and zoom TTA, 14 probabilities" src="docs/images/architecture-light.svg" width="100%">
+</picture>
 
 5-fold CV is 0.813 (without TTA). See [Results](#results) for details and [Reproducing the best solution](#reproducing-the-best-solution) for the steps.
 
@@ -152,6 +159,11 @@ This fixed the growth in a CPU reproduction, but memory still grows when trainin
 ## Results
 
 Fold-0 scores (metric as in [Task and metric](#task-and-metric)). Each experiment changes one thing.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/scores-dark.svg">
+  <img alt="Fold-0 score by experiment, from 0.635 to 0.820" src="docs/images/scores-light.svg" width="100%">
+</picture>
 
 | Experiment | Change | Fold 0 |
 |---|---|---|

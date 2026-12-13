@@ -1,3 +1,5 @@
+<p align="center"><img alt="rsna-aneurysm banner" src="docs/images/banner.svg" width="100%"></p>
+
 # rsna-aneurysm
 
 [English](README.md) | 日本語
@@ -12,6 +14,11 @@
 - **exp017**：EfficientNet-B3。1段
 - どちらも、シリーズごとの頭の外枠に合わせた切り出し（96 スライス × 256px）と、強めのデータ拡張を使います
 - 推論では、左右反転と拡大・縮小（0.9 / 1.0 / 1.1 倍）の TTA をかけます
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="推論の流れ：DICOM、前処理、2 つの 2.5D CNN、反転と拡大・縮小の TTA、14 個の確率" src="docs/images/architecture-light.svg" width="100%">
+</picture>
 
 5fold CV は 0.813（TTA なし）です。詳しくは「結果」を、再現の手順は「ベスト解法の再現」を見てください。
 
@@ -152,6 +159,11 @@ CPU での再現では増えなくなりましたが、GPU 2枚での学習で�
 ## 結果
 
 fold 0 のスコア（評価指標は上の「タスクと評価」のとおり）。1回の実験で変えるのは1か所だけです。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/scores-dark.svg">
+  <img alt="fold 0 のスコアの伸び（0.635 から 0.820 まで）" src="docs/images/scores-light.svg" width="100%">
+</picture>
 
 | 実験 | 変更 | fold 0 |
 |---|---|---|

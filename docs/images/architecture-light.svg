@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" width="1200" height="470" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">Inference pipeline</title><desc id="d">DICOM series are preprocessed, scored by two 2.5D CNNs (exp016, exp017) with 5 folds each, combined with flip and zoom TTA, and averaged into 14 probabilities.</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker>
+</defs>
+<rect x="20" y="160" width="150" height="110" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="58" y="175" width="46" height="34" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.2"/>
+<rect x="65" y="180" width="46" height="34" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.2"/>
+<rect x="72" y="185" width="46" height="34" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.2"/>
+<rect x="79" y="190" width="46" height="34" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.2"/>
+<text x="95.0" y="245" font-size="13" font-weight="400" fill="#191919" text-anchor="middle" >DICOM series</text>
+<text x="95.0" y="263" font-size="13" font-weight="400" fill="#191919" text-anchor="middle" >CTA / MRA / MRI</text>
+<path d="M170,215 L205,215" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="205" y="140" width="190" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="300.0" y="170" font-size="15" font-weight="700" fill="#191919" text-anchor="middle" >Preprocess</text>
+<text x="300.0" y="197" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >crop to head bounding box</text>
+<text x="300.0" y="215" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >resample to 96 slices</text>
+<text x="300.0" y="233" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >256 × 256 px, uint8</text>
+<text x="300.0" y="251" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >(on the fly at inference)</text>
+<path d="M395,195 C422.5,195 422.5,120 450,120" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M395,235 C422.5,235 422.5,330 450,330" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="450" y="50.0" width="440" height="140" rx="10" fill="#e8f1fc" stroke="#257de0" stroke-width="2"/>
+<text x="466" y="74.0" font-size="14" font-weight="700" fill="#191919" text-anchor="start" >exp016  ·  two-stage</text>
+<rect x="468" y="98" width="40" height="30" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.1"/>
+<rect x="474" y="103" width="40" height="30" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.1"/>
+<rect x="480" y="108" width="40" height="30" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.1"/>
+<text x="494" y="158" font-size="11" font-weight="400" fill="#666666" text-anchor="middle" >z-1, z, z+1</text>
+<text x="494" y="172" font-size="11" font-weight="400" fill="#666666" text-anchor="middle" >→ 3 channels</text>
+<rect x="550" y="88" width="140" height="64" rx="8" fill="#f6f8fa" stroke="#257de0" stroke-width="1.5"/>
+<text x="620" y="112" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >EfficientNet-B2</text>
+<text x="620" y="130" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >frozen (from exp015)</text>
+<path d="M530,120 L548,120" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="718" y="88" width="128" height="64" rx="8" fill="#f6f8fa" stroke="#257de0" stroke-width="1.5"/>
+<text x="782" y="112" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >BiGRU over</text>
+<text x="782" y="130" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >slices + max</text>
+<path d="M690,120 L716,120" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="704" y="80" font-size="11" font-weight="400" fill="#666666" text-anchor="middle" >per slice</text>
+<rect x="450" y="260.0" width="440" height="140" rx="10" fill="#e3f6f1" stroke="#00a888" stroke-width="2"/>
+<text x="466" y="284.0" font-size="14" font-weight="700" fill="#191919" text-anchor="start" >exp017  ·  single stage</text>
+<rect x="468" y="308" width="40" height="30" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.1"/>
+<rect x="474" y="313" width="40" height="30" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.1"/>
+<rect x="480" y="318" width="40" height="30" rx="3" fill="#f6f8fa" stroke="#666666" stroke-width="1.1"/>
+<text x="494" y="368" font-size="11" font-weight="400" fill="#666666" text-anchor="middle" >z-1, z, z+1</text>
+<text x="494" y="382" font-size="11" font-weight="400" fill="#666666" text-anchor="middle" >→ 3 channels</text>
+<rect x="550" y="298" width="140" height="64" rx="8" fill="#f6f8fa" stroke="#00a888" stroke-width="1.5"/>
+<text x="620" y="322" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >EfficientNet-B3</text>
+<text x="620" y="340" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >trained end to end</text>
+<path d="M530,330 L548,330" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="718" y="298" width="128" height="64" rx="8" fill="#f6f8fa" stroke="#00a888" stroke-width="1.5"/>
+<text x="782" y="322" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >max over</text>
+<text x="782" y="340" font-size="12.5" font-weight="400" fill="#191919" text-anchor="middle" >slices</text>
+<path d="M690,330 L716,330" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="704" y="290" font-size="11" font-weight="400" fill="#666666" text-anchor="middle" >per slice</text>
+<text x="670" y="237" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >each × 5 folds</text>
+<path d="M890,120 C912.5,120 912.5,205 935,205" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M890,330 C912.5,330 912.5,225 935,225" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="935" y="135" width="115" height="160" rx="10" fill="#fdeee6" stroke="#f47230" stroke-width="2"/>
+<text x="992.5" y="163" font-size="14" font-weight="700" fill="#191919" text-anchor="middle" >TTA + mean</text>
+<text x="992.5" y="189" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >flip L↔R</text>
+<text x="992.5" y="207" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >× zoom</text>
+<text x="992.5" y="225" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >0.9 / 1.0 / 1.1</text>
+<text x="992.5" y="243" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >= 6 views</text>
+<text x="992.5" y="261" font-size="12.5" font-weight="400" fill="#666666" text-anchor="middle" >× 10 models</text>
+<path d="M1050,215 L1075,215" fill="none" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1075" y="155" width="110" height="120" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="1130" y="185" font-size="14" font-weight="700" fill="#191919" text-anchor="middle" >14 probs</text>
+<text x="1130" y="209" font-size="12" font-weight="400" fill="#666666" text-anchor="middle" >Aneurysm</text>
+<text x="1130" y="227" font-size="12" font-weight="400" fill="#666666" text-anchor="middle" >Present</text>
+<text x="1130" y="245" font-size="12" font-weight="400" fill="#666666" text-anchor="middle" >+ 13 locations</text>
+<text x="20" y="448" font-size="12.5" font-weight="400" fill="#666666" text-anchor="start" >Training also uses an auxiliary per-slice loss from the aneurysm locations; inference uses only the series head.</text>
+</svg>

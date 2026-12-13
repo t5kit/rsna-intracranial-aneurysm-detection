@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 430" width="1000" height="430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">Fold-0 score by experiment</title><desc id="d">Fold-0 score rises from 0.635 (metadata logistic regression) to 0.820 (exp016 + exp017 ensemble with zoom TTA).</desc>
+<text x="64" y="30" font-size="17" font-weight="700" fill="#efefef" text-anchor="start" >Fold-0 score by experiment</text>
+<text x="64" y="48" font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start" >dots: each experiment  ·  line: best so far  ·  each step changes one thing</text>
+<line x1="64" y1="338.0" x2="976" y2="338.0" stroke="#30363d" stroke-width="1"/>
+<text x="54" y="342.0" font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="end" >0.60</text>
+<line x1="64" y1="279.2" x2="976" y2="279.2" stroke="#30363d" stroke-width="1"/>
+<text x="54" y="283.24999999999994" font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="end" >0.65</text>
+<line x1="64" y1="220.5" x2="976" y2="220.5" stroke="#30363d" stroke-width="1"/>
+<text x="54" y="224.50000000000003" font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="end" >0.70</text>
+<line x1="64" y1="161.7" x2="976" y2="161.7" stroke="#30363d" stroke-width="1"/>
+<text x="54" y="165.74999999999997" font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="end" >0.75</text>
+<line x1="64" y1="103.0" x2="976" y2="103.0" stroke="#30363d" stroke-width="1"/>
+<text x="54" y="106.99999999999991" font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="end" >0.80</text>
+<path d="M64.0,296.9 H85.7 V296.9 H129.1 V272.2 H172.6 V264.0 H216.0 V264.0 H259.4 V209.9 H302.9 V209.9 H346.3 V175.8 H389.7 V168.8 H433.1 V158.2 H476.6 V147.6 H520.0 V137.1 H563.4 V137.1 H606.9 V137.1 H650.3 V133.5 H693.7 V123.0 H737.1 V119.4 H780.6 V117.1 H824.0 V110.0 H867.4 V110.0 H910.9 V90.1 H954.3 V79.5 H976.0" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="85.7" cy="296.9" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="79.71428571428572" y="320.875" font-size="12" font-weight="400" fill="#efefef" text-anchor="start" >0.635 metadata LR</text>
+<text x="85.7" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 85.7 354)">exp000</text>
+<circle cx="129.1" cy="272.2" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="129.14285714285714" y="258.19999999999993" font-size="12" font-weight="400" fill="#efefef" text-anchor="middle" >0.656 2.5D B0</text>
+<text x="129.1" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 129.1 354)">exp001</text>
+<circle cx="172.6" cy="264.0" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="172.6" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 172.6 354)">exp002</text>
+<circle cx="216.0" cy="264.0" r="4" fill="#6e6e6e" stroke="#161b22" stroke-width="2"/>
+<text x="216.0" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 216.0 354)">exp003</text>
+<circle cx="259.4" cy="209.9" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="259.42857142857144" y="195.925" font-size="12" font-weight="400" fill="#efefef" text-anchor="middle" >0.709 aux loss pos weight</text>
+<text x="259.4" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 259.4 354)">exp004</text>
+<circle cx="302.9" cy="214.6" r="4" fill="#6e6e6e" stroke="#161b22" stroke-width="2"/>
+<text x="302.9" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 302.9 354)">exp005</text>
+<circle cx="346.3" cy="175.8" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="346.2857142857143" y="161.84999999999997" font-size="12" font-weight="400" fill="#efefef" text-anchor="middle" >0.738 8 epochs</text>
+<text x="346.3" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 346.3 354)">exp006</text>
+<circle cx="389.7" cy="168.8" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="389.7" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 389.7 354)">exp007</text>
+<circle cx="433.1" cy="158.2" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="433.1" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 433.1 354)">exp008</text>
+<circle cx="476.6" cy="147.6" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="476.6" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 476.6 354)">exp009</text>
+<circle cx="520.0" cy="137.1" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="520.0" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 520.0 354)">+flip TTA</text>
+<circle cx="563.4" cy="137.1" r="4" fill="#6e6e6e" stroke="#161b22" stroke-width="2"/>
+<text x="563.4" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 563.4 354)">exp010</text>
+<circle cx="606.9" cy="153.5" r="4" fill="#6e6e6e" stroke="#161b22" stroke-width="2"/>
+<text x="606.9" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 606.9 354)">exp011</text>
+<circle cx="650.3" cy="133.5" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="650.3" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 650.3 354)">exp012</text>
+<circle cx="693.7" cy="123.0" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="693.7142857142857" y="108.97499999999994" font-size="12" font-weight="400" fill="#efefef" text-anchor="middle" >0.783 stronger aug</text>
+<text x="693.7" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 693.7 354)">exp013</text>
+<circle cx="737.1" cy="119.4" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="737.1" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 737.1 354)">exp014</text>
+<circle cx="780.6" cy="117.1" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="780.6" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 780.6 354)">exp015</text>
+<circle cx="824.0" cy="110.0" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="824.0" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 824.0 354)">exp016</text>
+<circle cx="867.4" cy="112.4" r="4" fill="#6e6e6e" stroke="#161b22" stroke-width="2"/>
+<text x="867.4" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 867.4 354)">exp017</text>
+<circle cx="910.9" cy="90.1" r="5" fill="#338ced" stroke="#161b22" stroke-width="2"/>
+<text x="906.8571428571429" y="76.0749999999999" font-size="12" font-weight="400" fill="#efefef" text-anchor="end" >0.811 ensemble</text>
+<text x="910.9" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 910.9 354)">016+017</text>
+<circle cx="954.3" cy="79.5" r="7" fill="#e76624" stroke="#161b22" stroke-width="2"/>
+<text x="954.2857142857143" y="65.50000000000003" font-size="12.5" font-weight="700" fill="#efefef" text-anchor="middle" >0.820</text>
+<text x="954.3" y="354" font-size="11.5" fill="#9c9c9c" text-anchor="end" transform="rotate(-40 954.3 354)">+zoom TTA</text>
+</svg>
