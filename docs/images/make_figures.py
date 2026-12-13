@@ -23,6 +23,7 @@ THEMES = {
         "text": "#191919",
         "muted": "#666666",
         "grid": "#e5e5e5",
+        "surface": "#ffffff",  # 図の背景（GitHub のテーマと違う方が表示されても読めるように、背景を必ず塗る）
         "box": "#f6f8fa",
         "stroke": "#d0d7de",
         "blue": "#257de0",
@@ -37,6 +38,7 @@ THEMES = {
         "text": "#efefef",
         "muted": "#9c9c9c",
         "grid": "#30363d",
+        "surface": "#0d1117",
         "box": "#161b22",
         "stroke": "#30363d",
         "blue": "#338ced",
@@ -61,12 +63,19 @@ def text(x, y, s, *, size=14, fill, weight=400, anchor="start", extra=""):
     )
 
 
-def svg(w, h, body, title, desc=""):
+def svg(w, h, body, title, desc="", theme=None):
+    bg = []
+    if theme:  # 背景を塗る（ブラウザがライト・ダークの選び方を間違えても文字が読める）
+        c = THEMES[theme]
+        bg = [
+            f'<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" fill="{c["surface"]}" '
+            f'stroke="{c["stroke"]}"/>'
+        ]
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" '
         f'font-family="{FONT}" role="img" aria-labelledby="t d">\n'
         f'<title id="t">{esc(title)}</title><desc id="d">{esc(desc)}</desc>\n'
-        + "\n".join(body)
+        + "\n".join(bg + body)
         + "\n</svg>\n"
     )
 
@@ -321,6 +330,7 @@ def architecture(theme: str) -> str:
         body,
         "Inference pipeline",
         "DICOM series are preprocessed, scored by two 2.5D CNNs (exp016, exp017) with 5 folds each, combined with flip and zoom TTA, and averaged into 14 probabilities.",
+        theme=theme,
     )
 
 
@@ -439,6 +449,7 @@ def scores(theme: str) -> str:
         body,
         "Fold-0 score by experiment",
         "Fold-0 score rises from 0.635 (metadata logistic regression) to 0.820 (exp016 + exp017 ensemble with zoom TTA).",
+        theme=theme,
     )
 
 
