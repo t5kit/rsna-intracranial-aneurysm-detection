@@ -1,7 +1,7 @@
 [project]
 name = "rsna-aneurysm"
 version = "0.1.0"
-description = "RSNA Intracranial Aneurysm Detection (Kaggle 2025) の解法：前処理・学習・推論をコマンド1つで"
+description = "Solution for RSNA Intracranial Aneurysm Detection (Kaggle 2025): preprocessing, training and inference, each in one command"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }

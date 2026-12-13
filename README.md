@@ -1,33 +1,35 @@
 # rsna-aneurysm
 
-[RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection)（Kaggle 2025）の解法です。
-前処理・学習・推論を、`pip install` したあと、それぞれコマンド1つで実行できます。
+English | [日本語](README.ja.md)
 
-**Kaggle の Private LB：0.804**（Public 0.779、コンペ終了後の Late Submission）
+A solution for [RSNA Intracranial Aneurysm Detection](https://www.kaggle.com/competitions/rsna-intracranial-aneurysm-detection) (Kaggle 2025).
+After `pip install`, preprocessing, training and inference each run with a single command.
 
-解法は 2.5D CNN 2 種類の平均です。
-- **exp016**：EfficientNet-B2。画像の部分を学習したあと固定し、スライス方向の双方向 GRU を後から学習する（2段階）
-- **exp017**：EfficientNet-B3。1段
-- どちらも、シリーズごとの頭の外枠に合わせた切り出し（96 スライス × 256px）と、強めのデータ拡張を使います
-- 推論では、左右反転と拡大・縮小（0.9 / 1.0 / 1.1 倍）の TTA をかけます
+**Kaggle Private LB: 0.804** (Public 0.779, late submission after the competition ended)
 
-5fold CV は 0.813（TTA なし）です。詳しくは「結果」を、再現の手順は「ベスト解法の再現」を見てください。
+The solution is an average of two 2.5D CNNs:
+- **exp016**: EfficientNet-B2, trained in two stages — the image encoder is trained first and then frozen, and a bidirectional GRU over slices is trained on top
+- **exp017**: EfficientNet-B3, single stage
+- Both use a per-series crop around the head (96 slices × 256px) and fairly strong data augmentation
+- Inference uses horizontal-flip and zoom (0.9 / 1.0 / 1.1×) TTA
 
-## タスクと評価
+5-fold CV is 0.813 (without TTA). See [Results](#results) for details and [Reproducing the best solution](#reproducing-the-best-solution) for the steps.
 
-- 脳の CTA / MRA / MRI のシリーズごとに、動脈瘤があるかどうかと、13部位それぞれにあるかどうかを予測します
-- 評価：14ラベルの AUC の加重平均（「動脈瘤がある」に重み 13、各部位に重み 1）
+## Task and metric
 
-## インストール
+- For each brain CTA / MRA / MRI series, predict whether an aneurysm is present, and whether one is present at each of 13 locations
+- Metric: weighted mean of the AUCs of the 14 labels ("Aneurysm Present" has weight 13, each location has weight 1)
+
+## Installation
 
 ```bash
 pip install "rsna-aneurysm[train] @ git+https://github.com/t5kit/rsna-intracranial-aneurysm-detection"
 ```
 
-- `[train]` を付けると、画像モデルに必要な torch と timm も入ります。メタデータだけのベースラインなら不要です
-- 設定（ラベル・評価・実験ごとの設定）はパッケージに同梱しています。`--exp exp007` のように短い名前で指定できます
+- The `[train]` extra installs torch and timm, which the image models need. It is not needed for the metadata-only baseline
+- Configs (labels, metric, per-experiment settings) ship with the package, so you can pass short names such as `--exp exp007`
 
-開発する場合は、リポジトリを clone して [uv](https://docs.astral.sh/uv/) を使います。
+For development, clone the repository and use [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/t5kit/rsna-intracranial-aneurysm-detection && cd rsna-intracranial-aneurysm-detection
@@ -35,62 +37,62 @@ uv sync --extra train
 uv run pytest
 ```
 
-## データ
+## Data
 
-データはこのリポジトリに含まれません。
+The data is not included in this repository.
 
-1. Kaggle のコンペページで参加し、ルールに同意する
-2. Kaggle の Settings → API でトークンを作る（`kaggle auth login` か `~/.kaggle/kaggle.json`）
-3. `rsna-aneurysm download` で CSV を取得する。画像を含む全データは `--all` で取得できます（非常に大きい）
+1. Join the competition on Kaggle and accept the rules
+2. Create an API token under Kaggle Settings → API (`kaggle auth login` or `~/.kaggle/kaggle.json`)
+3. Run `rsna-aneurysm download` to fetch the CSVs. Use `--all` to fetch everything including the images (very large)
 
-データの場所は、既定では今いるフォルダの `data/raw/` です。
-ほかの場所にあるときは、環境変数 `RSNA_DATA_ROOT` で指定します。
-前処理の結果を置く場所は `RSNA_PROCESSED_ROOT`、学習の成果物を置く場所は `RSNA_OUTPUT_ROOT` で変えられます。
+By default the data is expected in `data/raw/` under the current directory.
+Set the environment variable `RSNA_DATA_ROOT` if it is elsewhere.
+`RSNA_PROCESSED_ROOT` sets where preprocessed data goes, and `RSNA_OUTPUT_ROOT` sets where training outputs go.
 
-## 使い方
+## Usage
 
-上から順に実行すると、最初から最後まで再現できます。画像を扱う処理は GPU のある環境（Kaggle Notebook など）で実行してください。
+Running these in order reproduces everything end to end. Run the image steps on a machine with a GPU (e.g. a Kaggle Notebook).
 
 ```bash
-rsna-aneurysm split                              # CV の分割（folds.csv）を作って固定する（最初の1回だけ）
-rsna-aneurysm preprocess --exp exp007 --n-jobs 4 # DICOM を 64枚 × 256px のボリュームにする
-rsna-aneurysm localize-slices --exp exp007       # 動脈瘤の位置（train_localizers.csv）をスライス番号に直す
-rsna-aneurysm series-geometry --exp exp007       # 患者の左右が画像のどの軸かを調べる（左右反転に使う）
-rsna-aneurysm train --exp exp007                 # CV で学習・評価する（重みは outputs/<実験名>/fold*.pt）
-rsna-aneurysm predict --exp exp007 --series-root <DICOM のフォルダ> --out submission.csv
-rsna-aneurysm results                            # 記録した実験の一覧
+rsna-aneurysm split                              # create and fix the CV split (folds.csv); run once
+rsna-aneurysm preprocess --exp exp007 --n-jobs 4 # convert DICOM to 64-slice × 256px volumes
+rsna-aneurysm localize-slices --exp exp007       # map aneurysm locations (train_localizers.csv) to slice indices
+rsna-aneurysm series-geometry --exp exp007       # find which image axis is the patient's left-right (used for flips)
+rsna-aneurysm train --exp exp007                 # train and evaluate with CV (weights in outputs/<experiment>/fold*.pt)
+rsna-aneurysm predict --exp exp007 --series-root <DICOM folder> --out submission.csv
+rsna-aneurysm results                            # list recorded experiments
 ```
 
-- `predict` は、`--series-root` の下にあるシリーズのフォルダを1つずつ推論します。学習と同じ前処理をその場で行い、fold ごとのモデルの平均を出します
-- `predict --fold 0` とすると、train の fold 0 で推論して、正解と比べたスコアも表示します。DICOM から直接推論したときに CV と同じスコアが出るかを確かめられます
-- Kaggle Notebook の上では、`--paths kaggle` を付けると Kaggle 用のパスになります
+- `predict` runs inference on each series folder under `--series-root`. It applies the same preprocessing as training on the fly and averages the per-fold models
+- `predict --fold 0` runs inference on train fold 0 and prints the score against the labels. Use it to check that inference straight from DICOM matches the CV score
+- On a Kaggle Notebook, add `--paths kaggle` to use the Kaggle paths
 
-### ベスト解法の再現
+### Reproducing the best solution
 
-Private 0.804 の形（exp016 ＋ exp017）を作る手順です。時間は Kaggle Notebook（GPU T4 × 2、CPU 4 コア）で測ったものです。
+These steps build the Private 0.804 setup (exp016 + exp017). Times were measured on a Kaggle Notebook (GPU T4 × 2, 4 CPU cores).
 
 ```bash
-rsna-aneurysm split                                   # 最初の1回だけ
-rsna-aneurysm preprocess --exp exp015 --n-jobs 4      # 96 枚 × 256px、頭の外枠で切り出し（CPU 約 2時間、約 16GB）
+rsna-aneurysm split                                   # once
+rsna-aneurysm preprocess --exp exp015 --n-jobs 4      # 96 slices × 256px, head crop (CPU ~2 h, ~16 GB)
 rsna-aneurysm localize-slices --exp exp015
 rsna-aneurysm series-geometry --exp exp015
 
-# 1段目：EfficientNet-B2（fold 1つ 約 2.8時間）
+# Stage 1: EfficientNet-B2 (~2.8 h per fold)
 rsna-aneurysm train --exp exp015 --folds 0 1 2 3 4
-# 2段目：exp015 の画像の部分を固定して GRU を学習（fold 1つ 約 1.2時間）
+# Stage 2: freeze the exp015 encoder and train the GRU (~1.2 h per fold)
 rsna-aneurysm train --exp exp016 --folds 0 1 2 3 4
-# EfficientNet-B3、1段（fold 1つ 約 4時間）
+# EfficientNet-B3, single stage (~4 h per fold)
 rsna-aneurysm train --exp exp017 --folds 0 1 2 3 4
 ```
 
-- 学習の GPU 時間は合わせて **約 40時間**です（exp015：14時間、exp016：6時間、exp017：20時間）。
-  Kaggle の無料 GPU 枠（週 30時間）では 2 週に分けるか、fold ごとに別の Notebook で回してください
-- 軽く試すなら、exp015 ＋ exp016 だけ（約 20時間）で Private 0.793 になります（左右反転の TTA のみ）
-- exp016 は、1段目の重みを `<RSNA_OUTPUT_ROOT>/exp015_cnn25d_z96_headcrop/fold{fold}.pt`（既定は `outputs/` の下）から読みます。
-  上の順に実行すれば、そのまま見つかります。どの fold も同じ fold の 1段目の重みを使うので、検証データが学習に漏れません
-- 学習の結果は、乱数や GPU の違いで少しぶれます
+- Training takes **about 40 GPU hours** in total (exp015: 14 h, exp016: 6 h, exp017: 20 h).
+  With Kaggle's free GPU quota (30 h/week), split it over two weeks or run each fold in a separate notebook
+- For a lighter run, exp015 + exp016 alone (~20 h) reaches Private 0.793 (flip TTA only)
+- exp016 loads the stage-1 weights from `<RSNA_OUTPUT_ROOT>/exp015_cnn25d_z96_headcrop/fold{fold}.pt` (under `outputs/` by default).
+  If you run the steps above in order, they are found automatically. Each fold uses the stage-1 weights of the same fold, so validation data does not leak into training
+- Results vary slightly with random seeds and GPU differences
 
-推論では、2 つの実験の重み（5 fold × 2 = 10 個）を等しく平均し、拡大・縮小の TTA をかけます。
+Inference averages the weights of both experiments equally (5 folds × 2 = 10 models) and applies zoom TTA:
 
 ```python
 from rsna_aneurysm.config import load_config
@@ -101,17 +103,17 @@ predictor = build_ensemble(
         (load_config("exp016"), ["outputs/exp016_cnn25d_z96_headcrop_gru2stage"], 0.5),
         (load_config("exp017"), ["outputs/exp017_cnn25d_z96_headcrop_b3"], 0.5),
     ],
-    tta_scales=[1.0, 0.9, 1.1],  # 拡大・縮小の TTA（どの倍率も左右反転との平均）
+    tta_scales=[1.0, 0.9, 1.1],  # zoom TTA (each scale is also averaged with its horizontal flip)
 )
 ```
 
-`rsna-aneurysm predict --exp ...` で 1 つの実験だけを推論するときは、設定ファイルの `predict:` に
-`tta_scales: [1.0, 0.9, 1.1]` を書くと、拡大・縮小の TTA がかかります。
+To get zoom TTA when running a single experiment with `rsna-aneurysm predict --exp ...`,
+add `tta_scales: [1.0, 0.9, 1.1]` under `predict:` in its config.
 
-### Kaggle への提出
+### Submitting to Kaggle
 
-このコンペはコード提出型で、評価用 API（`kaggle_evaluation`）がシリーズのフォルダを1つずつ渡してきます。
-`rsna_aneurysm.predict.kaggle_predict_fn` で作った関数を、API のサーバーに渡します。
+This is a code competition: the evaluation API (`kaggle_evaluation`) passes series folders one at a time.
+Pass a function built with `rsna_aneurysm.predict.kaggle_predict_fn` to the API server.
 
 ```python
 import kaggle_evaluation.rsna_inference_server
@@ -120,104 +122,106 @@ from rsna_aneurysm.predict import Predictor, kaggle_predict_fn
 
 cfg = load_config("exp007", paths="kaggle")
 fn = kaggle_predict_fn(
-    lambda: Predictor.from_config(cfg, ["<重みのフォルダ>"]),  # 重みは最初のシリーズで読み込む
-    # ベスト解法なら、上の build_ensemble(..., tta_scales=[1.0, 0.9, 1.1]) を返す関数を渡す
-    series_timeout=60,  # 1シリーズ 60秒を超えたら、学習データの陽性率を返す
-    total_budget=7.5 * 3600,  # 全体で 7.5時間を超えたら、残りは陽性率を返す
+    lambda: Predictor.from_config(cfg, ["<weights folder>"]),  # weights load on the first series
+    # for the best solution, pass a function that returns build_ensemble(..., tta_scales=[1.0, 0.9, 1.1]) instead
+    series_timeout=60,  # if a series takes over 60 s, return the training positive rates
+    total_budget=7.5 * 3600,  # after 7.5 h in total, return positive rates for the rest
 )
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 server.serve()
 ```
 
-- インターネットなしで動きます（torch・timm・pydicom は Kaggle に最初から入っているものを使います）
-- 推論の速さ（Kaggle の GPU）：EfficientNet-B2 1つなら 1シリーズ平均 約1.8秒。ベスト解法（重み 10 個 × TTA 6 通り）は約 14秒で、採点は 6時間以内に終わります。DICOM は 8 スレッドで並行に読みます
-- 時間の上限は、実行時間の制限を超えて提出が失敗するのを防ぐためのものです。上限で飛ばしたシリーズの数はログに出ます
+- Runs without internet (uses the torch, timm and pydicom preinstalled on Kaggle)
+- Inference speed (Kaggle GPU): about 1.8 s per series for one EfficientNet-B2; about 14 s per series for the best solution (10 models × 6 TTA views), and scoring finishes within 6 hours. DICOM files are read with 8 threads in parallel
+- The time limits keep a submission from failing by exceeding the runtime limit. The number of series skipped by the limits is logged
 
-### 学習のメモリについて
+### Training memory
 
-GPU 2枚で学習するとき（`DataParallel`）、学習が進むにつれてメモリが増え続ける問題がありました（EfficientNet-B2 で 1エポック約 2.6GB）。
-原因は、`DataParallel` が forward のたびに作るスレッドごとに、glibc がメモリ置き場（arena）を作って断片化することでした。
-`DataParallel` を使うときは arena の数を 2 までに制限し、エポックごとに `malloc_trim` で OS に返すようにしています（学習の結果は変わりません）。
-CPU での再現では増えなくなりましたが、GPU 2枚での学習ではまだ増え続けます（別の原因があり調査中）。fold ごとに別のプロセスで学習してください（例：`rsna-aneurysm train --exp exp007 --folds 1`）。
+When training on two GPUs (`DataParallel`), memory kept growing during training (about 2.6 GB per epoch with EfficientNet-B2).
+The cause was glibc creating a memory arena for each thread that `DataParallel` spawns on every forward pass, which fragments memory.
+With `DataParallel`, the number of arenas is capped at 2 and memory is returned to the OS with `malloc_trim` after each epoch (training results are unchanged).
+This fixed the growth in a CPU reproduction, but memory still grows when training on two GPUs (another cause, under investigation). Train each fold in a separate process (e.g. `rsna-aneurysm train --exp exp007 --folds 1`).
 
-## 結果
+## Results
 
-fold 0 のスコア（評価指標は上の「タスクと評価」のとおり）。1回の実験で変えるのは1か所だけです。
+Fold-0 scores (metric as in [Task and metric](#task-and-metric)). Each experiment changes one thing.
 
-| 実験 | 変更 | fold 0 |
+| Experiment | Change | Fold 0 |
 |---|---|---|
-| exp000 | メタデータ（年齢・性別・モダリティ）のロジスティック回帰 | 0.635（5fold CV 0.641） |
-| exp001 | 2.5D EfficientNet-B0、64スライス × 256px、10エポック | 0.656 |
-| exp002 | 5エポック | 0.663 |
-| exp003 | スライスごとの補助の損失（位置の情報を使う） | 0.663 |
-| exp004 | 補助の損失で陽性の重みを 50 に | 0.709 |
-| exp005 | 左右反転（ラベルの左右も入れ替える） | 0.705 |
-| exp006 | 8エポック | 0.738（5fold CV 0.723） |
+| exp000 | Logistic regression on metadata (age, sex, modality) | 0.635 (5-fold CV 0.641) |
+| exp001 | 2.5D EfficientNet-B0, 64 slices × 256px, 10 epochs | 0.656 |
+| exp002 | 5 epochs | 0.663 |
+| exp003 | Auxiliary per-slice loss (uses location info) | 0.663 |
+| exp004 | Positive weight 50 in the auxiliary loss | 0.709 |
+| exp005 | Horizontal flip (left/right labels swapped too) | 0.705 |
+| exp006 | 8 epochs | 0.738 (5-fold CV 0.723) |
 | exp007 | EfficientNet-B2 | 0.744 |
-| exp008 | 頭部のあたりを切り出してから 256px | 0.753 |
-| exp009 | 画像の面内で回転（±25°、半分の確率） | 0.762（5fold CV 0.768） |
-| exp009 ＋ TTA | 推論で左右反転の TTA（学習はそのまま） | 0.771 |
-| exp010 | スライスを 64 → 96 枚に（TTA なし） | 0.771 |
-| exp011 | スライスのまとめ方を双方向 GRU に（効かなかった） | 0.757 |
-| exp012 | 補助の正解をなめらかに（ガウス、TTA なし） | 0.774 |
-| exp013 | データ拡張を強める（拡大縮小・ずらし・明るさ、TTA なし） | 0.783 |
-| exp014 | exp013 の画像の部分を固定し、GRU だけを後から学習（2段階） | 0.786 |
-| exp015 | 切り出しをシリーズごとの頭の外枠に合わせる（exp013 から。1段） | 0.788 |
-| exp016 | exp015 の画像の部分を固定し、GRU だけを後から学習（2段階） | 0.794（5fold CV 0.799） |
-| exp017 | exp015 を EfficientNet-B3 に（1段） | 0.792（5fold CV 0.794） |
-| exp016 ＋ exp017 | 2 つの確率の平均 | 0.811（5fold CV 0.813） |
-| exp016 ＋ exp017 ＋ 拡大・縮小 TTA | 推論で 0.9 / 1.0 / 1.1 倍の平均（学習はそのまま） | **0.820** |
+| exp008 | Crop around the head before resizing to 256px | 0.753 |
+| exp009 | In-plane rotation (±25°, probability 0.5) | 0.762 (5-fold CV 0.768) |
+| exp009 + TTA | Horizontal-flip TTA at inference (training unchanged) | 0.771 |
+| exp010 | 64 → 96 slices (no TTA) | 0.771 |
+| exp011 | Bidirectional GRU over slices (did not help) | 0.757 |
+| exp012 | Smoothed (Gaussian) auxiliary targets (no TTA) | 0.774 |
+| exp013 | Stronger augmentation (scale, shift, brightness; no TTA) | 0.783 |
+| exp014 | Freeze the exp013 encoder and train only a GRU (two-stage) | 0.786 |
+| exp015 | Crop to each series' head bounding box (from exp013, single stage) | 0.788 |
+| exp016 | Freeze the exp015 encoder and train only a GRU (two-stage) | 0.794 (5-fold CV 0.799) |
+| exp017 | exp015 with EfficientNet-B3 (single stage) | 0.792 (5-fold CV 0.794) |
+| exp016 + exp017 | Average of the two probabilities | 0.811 (5-fold CV 0.813) |
+| exp016 + exp017 + zoom TTA | Average over 0.9 / 1.0 / 1.1× at inference (training unchanged) | **0.820** |
 
-試したが今の形に入れなかったもの（fold 0）：
+Tried but not used in the final setup (fold 0):
 
-| 実験 | 変更 | fold 0 | 入れなかった理由 |
+| Experiment | Change | Fold 0 | Why not used |
 |---|---|---|---|
-| exp018 | exp017（B3）の上に 2段階の GRU | 0.789 | exp017 より下がった |
-| exp019 | exp017 を 6 エポックに | 0.780 | 下がった |
-| exp020 | 画像のモデルを ConvNeXt-nano に | 0.753 | 下がった |
-| exp021 | スライスを 96 → 128 枚に | 0.794 | アンサンブルで +0.001〜0.004 だが、学習・推論の時間が約 2 倍 |
-| exp022 | exp016 の GRU を Transformer に | 0.797 | exp016 とほぼ同じ予測で、混ぜても伸びない |
+| exp018 | Two-stage GRU on top of exp017 (B3) | 0.789 | Worse than exp017 |
+| exp019 | exp017 with 6 epochs | 0.780 | Worse |
+| exp020 | ConvNeXt-nano as the image model | 0.753 | Worse |
+| exp021 | 96 → 128 slices | 0.794 | +0.001–0.004 in the ensemble, but about 2× training and inference time |
+| exp022 | Transformer instead of GRU in exp016 | 0.797 | Nearly the same predictions as exp016; no gain in the ensemble |
 
-Kaggle への提出（コンペ終了後の Late Submission、どれも左右反転の TTA つき）：
+Kaggle submissions (late submissions after the competition ended, all with flip TTA):
 
-| モデル | 重み | Public | Private |
+| Model | Weights | Public | Private |
 |---|---|---|---|
-| exp009 | fold 0 の1つ | 0.694 | 0.737 |
-| exp009 | 5 fold の平均 | 0.732 | 0.768 |
-| exp016 | 5 fold の平均 | 0.766 | 0.793 |
-| exp016 ＋ exp017 | 5 fold × 2 の平均 | 0.773 | 0.801 |
-| exp016 ＋ exp017 ＋ exp009 | 重み 0.4 / 0.4 / 0.2（変わらず） | 0.773 | 0.801 |
-| exp016 ＋ exp017 ＋ 拡大・縮小 TTA | 5 fold × 2 の平均、0.9 / 1.0 / 1.1 倍 | **0.779** | **0.804** |
+| exp009 | Single fold-0 model | 0.694 | 0.737 |
+| exp009 | Average of 5 folds | 0.732 | 0.768 |
+| exp016 | Average of 5 folds | 0.766 | 0.793 |
+| exp016 + exp017 | Average of 5 folds × 2 | 0.773 | 0.801 |
+| exp016 + exp017 + exp009 | Weights 0.4 / 0.4 / 0.2 (no change) | 0.773 | 0.801 |
+| exp016 + exp017 + zoom TTA | Average of 5 folds × 2, 0.9 / 1.0 / 1.1× | **0.779** | **0.804** |
 
-方針・決めたこと・効かなかったことは [experiments/strategy.md](experiments/strategy.md) にまとめています。
+The approach, decisions and things that did not work are recorded in [experiments/strategy.md](experiments/strategy.md) (in Japanese).
 
-## 構成
+## Layout
 
 ```
 ├── src/rsna_aneurysm/
-│   ├── cli.py              # rsna-aneurysm コマンド
-│   ├── config.py           # base → paths → exp の順に設定を重ねる
-│   ├── dataio/             # CSV・DICOM の読み込み
-│   ├── models/             # モデル（model.type で選ぶ）
-│   ├── evaluation/         # 評価指標・CV 分割（固定）
+│   ├── cli.py              # the rsna-aneurysm command
+│   ├── config.py           # layers configs: base → paths → exp
+│   ├── dataio/             # CSV and DICOM loading
+│   ├── models/             # models (selected by model.type)
+│   ├── evaluation/         # metric and CV split (fixed)
 │   ├── preprocess.py / localizer.py / geometry.py
 │   └── train.py / predict.py / tracking.py
-├── configs/                # wheel に同梱される
-│   ├── base.yaml           # ラベル、評価指標、CV
+├── configs/                # shipped in the wheel
+│   ├── base.yaml           # labels, metric, CV
 │   ├── paths/              # local.yaml / kaggle.yaml
-│   └── exp/                # 実験ごとの設定
-├── experiments/            # results.jsonl、strategy.md
-├── scripts/kaggle_job.py   # 手元から Kaggle Notebook でテスト・前処理・学習を回す開発用ツール
-├── tests/                  # 偽のデータだけを使うテスト
-└── data/                   # データ置き場（コミットしない）
+│   └── exp/                # per-experiment configs
+├── experiments/            # results.jsonl, strategy.md
+├── scripts/kaggle_job.py   # dev tool to run tests, preprocessing and training on Kaggle Notebooks from a local machine
+├── tests/                  # tests that use only synthetic data
+└── data/                   # data directory (not committed)
 ```
 
-## CV について
+Code comments, CLI help messages and experiment notes are written in Japanese.
 
-DICOM タグを調べたところ、PatientID と StudyInstanceUID はすべてのシリーズで別々の値でした（匿名化のため）。
-そのため、CV はシリーズ単位で「動脈瘤があるかどうか」を層化した5分割にしています（seed 固定で再現できます）。
+## About the CV split
 
-## ライセンス
+Inspecting the DICOM tags showed that PatientID and StudyInstanceUID are unique for every series (due to anonymization).
+The CV is therefore a 5-fold split at the series level, stratified by "Aneurysm Present" (with a fixed seed, so it is reproducible).
 
-コードは [Apache-2.0](LICENSE) です。コンペのデータと、それを使って学習した重みは含みません。
-データの利用は、コンペの規約に従ってください。
+## License
+
+The code is licensed under [Apache-2.0](LICENSE). The competition data and weights trained on it are not included.
+Use of the data is subject to the competition rules.
