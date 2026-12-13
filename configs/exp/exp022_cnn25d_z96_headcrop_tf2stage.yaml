@@ -23,7 +23,7 @@ model:
     backbone: efficientnet_b2
     pretrained: true
     pooling: transformer
-    init_encoder_from: "/kaggle/working/stage1/fold{fold}.pt"  # {fold} は学習する fold の番号に置き換わる
+    init_encoder_from: "{output_root}/exp015_cnn25d_z96_headcrop/fold{fold}.pt"  # {output_root} は paths.output_root、{fold} は学習する fold の番号に置き換わる
     freeze_encoder: true
     epochs: 8
     batch_size: 4

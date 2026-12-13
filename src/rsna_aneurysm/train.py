@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 import time
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -39,11 +40,18 @@ def _save_oof(df, oof, cfg: Config, labels: list[str], folds: list[int], path) -
     out.to_csv(path, index=False)
 
 
-def fold_specific(model: Any, fold: int) -> Any:
-    """モデルの init_encoder_from に {fold} があれば、その fold の番号に置き換える（2段階の学習を全 fold で回すため）。"""
-    path = getattr(model, "init_encoder_from", "")
-    if path and "{fold}" in str(path):
-        model.init_encoder_from = str(path).replace("{fold}", str(fold))
+def fold_specific(model: Any, fold: int, output_root: str | Path | None = None) -> Any:
+    """モデルの init_encoder_from の {fold} と {output_root} を置き換える（2段階の学習のため）。
+
+    {fold} は学習する fold の番号、{output_root} は設定の paths.output_root（学習の成果物の場所）。
+    1段目の重みを outputs/<1段目の実験名>/fold{fold}.pt と書けば、手元でも Kaggle でもそのまま動く。
+    """
+    path = str(getattr(model, "init_encoder_from", "") or "")
+    if path:
+        path = path.replace("{fold}", str(fold))
+        if output_root is not None:
+            path = path.replace("{output_root}", str(output_root))
+        model.init_encoder_from = path
     return model
 
 
@@ -61,7 +69,7 @@ def run_cv(cfg: Config, *, log: bool = True, folds: list[int] | None = None) -> 
     history: dict[str, list] = {}
     for fold in folds:
         tr, va = df["fold"] != fold, df["fold"] == fold
-        model = fold_specific(build_model(cfg["model"], cfg), fold)
+        model = fold_specific(build_model(cfg["model"], cfg), fold, cfg.output_root)
         if "valid" in inspect.signature(model.fit).parameters:
             model.fit(
                 df[tr],

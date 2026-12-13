@@ -3,7 +3,7 @@
 #   2段目：スライス方向の双方向 GRU ＋ max と、頭の部分だけを学習する
 # 根拠：exp014（exp013 の上に同じことをした）は 0.7826 → 0.7857（+0.003）
 # 前処理は exp015 と同じ volumes_z96_s256_head_c18-72-17-83（preprocess-z96-head）
-# 入力：train-exp015（-f12 / -f34）の出力の exp015_cnn25d_z96_headcrop/fold{0..4}.pt（ジョブが /kaggle/working/stage1/ にリンクを作る）。
+# 入力：train-exp015（-f12 / -f34）の出力の exp015_cnn25d_z96_headcrop/fold{0..4}.pt（ジョブが outputs/ の下の同じ名前のフォルダにリンクを作る）。
 #   どの fold も、同じ fold の 1段目の重みを使う（その fold の検証データを学習に使っていないのでリークしない）
 #
 # 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
@@ -27,7 +27,7 @@ model:
     backbone: efficientnet_b2
     pretrained: true
     pooling: gru
-    init_encoder_from: "/kaggle/working/stage1/fold{fold}.pt"  # {fold} は学習する fold の番号に置き換わる
+    init_encoder_from: "{output_root}/exp015_cnn25d_z96_headcrop/fold{fold}.pt"  # {output_root} は paths.output_root、{fold} は学習する fold の番号に置き換わる
     freeze_encoder: true
     epochs: 8
     batch_size: 4

@@ -2,7 +2,7 @@
 #   1段目：exp017 で学習した encoder（fold0.pt）を読み込み、固定する（BatchNorm も固定）
 #   2段目：スライス方向の双方向 GRU ＋ max と、頭の部分だけを学習する
 # 比べる相手：exp016（B2 の 2段階）fold 0 = 0.7940。exp017 は exp015 より +0.003（0.7884 → 0.7915）
-# 入力：train-exp017 の出力の exp017_cnn25d_z96_headcrop_b3/fold0.pt（ジョブが /kaggle/working/stage1/ にリンクを作る）
+# 入力：train-exp017 の出力の exp017_cnn25d_z96_headcrop_b3/fold0.pt（ジョブが outputs/ の下の同じ名前のフォルダにリンクを作る）
 #
 # 学習（Kaggle の GPU Notebook。実行前に人間の許可を取る）:
 #   rsna-aneurysm train --exp configs/exp/exp018_cnn25d_z96_headcrop_b3_gru2stage.yaml --paths configs/paths/kaggle.yaml
@@ -25,7 +25,7 @@ model:
     backbone: efficientnet_b3
     pretrained: true
     pooling: gru
-    init_encoder_from: "/kaggle/working/stage1/fold{fold}.pt"  # {fold} は学習する fold の番号に置き換わる
+    init_encoder_from: "{output_root}/exp017_cnn25d_z96_headcrop_b3/fold{fold}.pt"  # {output_root} は paths.output_root、{fold} は学習する fold の番号に置き換わる
     freeze_encoder: true
     epochs: 8
     batch_size: 4

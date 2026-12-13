@@ -86,10 +86,8 @@ rsna-aneurysm train --exp exp017 --folds 0 1 2 3 4
 - 学習の GPU 時間は合わせて **約 40時間**です（exp015：14時間、exp016：6時間、exp017：20時間）。
   Kaggle の無料 GPU 枠（週 30時間）では 2 週に分けるか、fold ごとに別の Notebook で回してください
 - 軽く試すなら、exp015 ＋ exp016 だけ（約 20時間）で Private 0.793 になります（左右反転の TTA のみ）
-- exp016 の設定は、1段目の重みを `/kaggle/working/stage1/fold{fold}.pt` から読みます（`{fold}` は fold の番号に置き換わる）。
-  Kaggle 以外では、`configs/exp/exp016_*.yaml` の `init_encoder_from` を、exp015 の重みの場所
-  （例：`outputs/exp015_cnn25d_z96_headcrop/fold{fold}.pt`）に書き換えてください。
-  どの fold も同じ fold の 1段目の重みを使うので、検証データが学習に漏れません
+- exp016 は、1段目の重みを `<RSNA_OUTPUT_ROOT>/exp015_cnn25d_z96_headcrop/fold{fold}.pt`（既定は `outputs/` の下）から読みます。
+  上の順に実行すれば、そのまま見つかります。どの fold も同じ fold の 1段目の重みを使うので、検証データが学習に漏れません
 - 学習の結果は、乱数や GPU の違いで少しぶれます
 
 推論では、2 つの実験の重み（5 fold × 2 = 10 個）を等しく平均し、拡大・縮小の TTA をかけます。

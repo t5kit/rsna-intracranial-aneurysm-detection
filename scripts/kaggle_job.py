@@ -333,14 +333,14 @@ JOBS: dict[str, Job] = {
     "train-exp014": Job(
         commands=[
             ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
-            # 1段目の重みを探して決まった場所にリンクする（コンペのデータの下は大きいので潜らない）
+            # 1段目の重みを探して outputs/<1段目の実験名>/ にリンクする（設定の {output_root}/... で読む）（コンペのデータの下は大きいので潜らない）
             [
                 "bash",
                 "-c",
-                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                "set -e; mkdir -p /kaggle/working/outputs/exp013_cnn25d_z96_gauss_aug; f=$(find /kaggle/input -path '*/"
                 + COMPETITION
                 + "' -prune -o -path '*exp013_cnn25d_z96_gauss_aug/fold0.pt' -print | head -1);"
-                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/outputs/exp013_cnn25d_z96_gauss_aug/fold0.pt; ls -l /kaggle/working/outputs/exp013_cnn25d_z96_gauss_aug',
             ],
             *_train(EXP014),
         ],
@@ -386,14 +386,14 @@ JOBS: dict[str, Job] = {
     "train-exp016": Job(
         commands=[
             ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
-            # 1段目（exp015）の重みを探して決まった場所にリンクする
+            # 1段目（exp015）の重みを探して outputs/<1段目の実験名>/ にリンクする
             [
                 "bash",
                 "-c",
-                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                "set -e; mkdir -p /kaggle/working/outputs/exp015_cnn25d_z96_headcrop; f=$(find /kaggle/input -path '*/"
                 + COMPETITION
                 + "' -prune -o -path '*exp015_cnn25d_z96_headcrop/fold0.pt' -print | head -1);"
-                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/outputs/exp015_cnn25d_z96_headcrop/fold0.pt; ls -l /kaggle/working/outputs/exp015_cnn25d_z96_headcrop',
             ],
             *_train(EXP016),
         ],
@@ -406,14 +406,14 @@ JOBS: dict[str, Job] = {
     "train-exp018": Job(
         commands=[
             ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
-            # 1段目（exp017）の重みを探して決まった場所にリンクする
+            # 1段目（exp017）の重みを探して outputs/<1段目の実験名>/ にリンクする
             [
                 "bash",
                 "-c",
-                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                "set -e; mkdir -p /kaggle/working/outputs/exp017_cnn25d_z96_headcrop_b3; f=$(find /kaggle/input -path '*/"
                 + COMPETITION
                 + "' -prune -o -path '*exp017_cnn25d_z96_headcrop_b3/fold0.pt' -print | head -1);"
-                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/outputs/exp017_cnn25d_z96_headcrop_b3/fold0.pt; ls -l /kaggle/working/outputs/exp017_cnn25d_z96_headcrop_b3',
             ],
             *_train(EXP018),
         ],
@@ -478,14 +478,14 @@ JOBS: dict[str, Job] = {
     "train-exp022": Job(
         commands=[
             ["python", "-m", "pytest", "-q", "-rs", "tests/test_cnn25d.py"],
-            # 1段目（exp015）の重みを探して決まった場所にリンクする（exp016 と同じ）
+            # 1段目（exp015）の重みを探して outputs/<1段目の実験名>/ にリンクする（exp016 と同じ）
             [
                 "bash",
                 "-c",
-                "set -e; mkdir -p /kaggle/working/stage1; f=$(find /kaggle/input -path '*/"
+                "set -e; mkdir -p /kaggle/working/outputs/exp015_cnn25d_z96_headcrop; f=$(find /kaggle/input -path '*/"
                 + COMPETITION
                 + "' -prune -o -path '*exp015_cnn25d_z96_headcrop/fold0.pt' -print | head -1);"
-                ' test -n "$f"; ln -sf "$f" /kaggle/working/stage1/fold0.pt; ls -l /kaggle/working/stage1',
+                ' test -n "$f"; ln -sf "$f" /kaggle/working/outputs/exp015_cnn25d_z96_headcrop/fold0.pt; ls -l /kaggle/working/outputs/exp015_cnn25d_z96_headcrop',
             ],
             *_train(EXP022),
         ],
@@ -536,11 +536,11 @@ JOBS: dict[str, Job] = {
             [
                 "bash",
                 "-c",
-                "set -e; mkdir -p /kaggle/working/stage1; for f in $(find /kaggle/input -path '*/"
+                "set -e; mkdir -p /kaggle/working/outputs/exp015_cnn25d_z96_headcrop; for f in $(find /kaggle/input -path '*/"
                 + COMPETITION
                 + "' -prune -o -path '*exp015_cnn25d_z96_headcrop/fold*.pt' -print);"
-                ' do ln -sf "$f" /kaggle/working/stage1/$(basename "$f"); done; ls -l /kaggle/working/stage1;'
-                " for k in 1 2 3 4; do test -e /kaggle/working/stage1/fold$k.pt; done",
+                ' do ln -sf "$f" /kaggle/working/outputs/exp015_cnn25d_z96_headcrop/$(basename "$f"); done; ls -l /kaggle/working/outputs/exp015_cnn25d_z96_headcrop;'
+                " for k in 1 2 3 4; do test -e /kaggle/working/outputs/exp015_cnn25d_z96_headcrop/fold$k.pt; done",
             ],
             *[[*_train(EXP016)[0], "--folds", str(k)] for k in (1, 2, 3, 4)],
         ],
