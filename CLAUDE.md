@@ -22,7 +22,7 @@ RSNA Intracranial Aneurysm Detection（Kaggle 2025、終了済み）の解法を
   - `cli.py`（`rsna-aneurysm` コマンド）、`config.py`（設定の読み込み）
   - `dataio/`：CSV・DICOMの読み込み（データそのものは置かない）
   - `models/`：モデル。`model.type` で選ぶ。新しいモデルは `MODELS` に登録する
-  - `train.py`（CV学習）、`predict.py`（推論、未実装）、`tracking.py`（結果の記録）
+  - `train.py`（CV学習）、`predict.py`（推論）、`tracking.py`（結果の記録）
   - `evaluation/`：★固定（評価指標・CV分割）
 - `configs/`：`base.yaml`（コンペ共通）、`paths/`（実行場所ごとのパス）、`exp/`（実験ごと）
 - `experiments/`：`results.jsonl`（実験の記録）、`strategy.md`（方針と決定事項）
