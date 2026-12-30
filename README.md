@@ -132,7 +132,7 @@ Pass a function built with `rsna_aneurysm.predict.kaggle_predict_fn` to the API 
 ```python
 import kaggle_evaluation.rsna_inference_server
 from rsna_aneurysm.config import load_config
-from rsna_aneurysm.predict import Predictor, kaggle_predict_fn
+from rsna_aneurysm.predict import Predictor, kaggle_predict_fn, submission_columns
 
 cfg = load_config("exp007", paths="kaggle")
 fn = kaggle_predict_fn(
@@ -140,6 +140,7 @@ fn = kaggle_predict_fn(
     # for the best solution, pass a function that returns build_ensemble(..., tta_scales=[1.0, 0.9, 1.1]) instead
     series_timeout=60,  # if a series takes over 60 s, return the training positive rates
     total_budget=7.5 * 3600,  # after 7.5 h in total, return positive rates for the rest
+    columns=submission_columns(cfg),  # required: the official metric matches columns by position, not by name
 )
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 server.serve()

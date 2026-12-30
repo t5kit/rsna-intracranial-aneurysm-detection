@@ -132,7 +132,7 @@ predictor = build_ensemble(
 ```python
 import kaggle_evaluation.rsna_inference_server
 from rsna_aneurysm.config import load_config
-from rsna_aneurysm.predict import Predictor, kaggle_predict_fn
+from rsna_aneurysm.predict import Predictor, kaggle_predict_fn, submission_columns
 
 cfg = load_config("exp007", paths="kaggle")
 fn = kaggle_predict_fn(
@@ -140,6 +140,7 @@ fn = kaggle_predict_fn(
     # ベスト解法なら、上の build_ensemble(..., tta_scales=[1.0, 0.9, 1.1]) を返す関数を渡す
     series_timeout=60,  # 1シリーズ 60秒を超えたら、学習データの陽性率を返す
     total_budget=7.5 * 3600,  # 全体で 7.5時間を超えたら、残りは陽性率を返す
+    columns=submission_columns(cfg),  # 必ず渡す：公式の評価指標は列を名前ではなく位置で突き合わせる
 )
 server = kaggle_evaluation.rsna_inference_server.RSNAInferenceServer(fn)
 server.serve()
